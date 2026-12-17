@@ -115,6 +115,57 @@ process exits before it is visible.
 * Portable zip now extracts to a single `PICXY-<version>/` folder with a `README.txt`; PDB/XML
   files are stripped from the publish output (`DebugType=none`) to keep the folder clean.
 
+## 4d. The real cause of the silent exit — missing resource index (fixed)
+
+After §4b the exe still did nothing on a user's machine. The actual root cause was found by
+inspecting the shipped zip:
+
+* the portable folder contained `Microsoft.UI.pri`, `Microsoft.UI.Xaml.Controls.pri`, … but
+  **no `PICXY.Emulator.pri`**, and **no `.xbf` files**;
+* `PICXY.App.csproj` had `<EnableMsixTooling>false</EnableMsixTooling>`.
+
+With MSIX tooling switched off, `dotnet publish` skips the app's own resource index and its
+compiled XAML entirely (the publish *succeeds*). A WinUI 3 app then dies at startup with a
+**native stowed exception `0xC000027B` in `Microsoft.UI.Xaml.dll`** — no window, no managed
+exception, nothing in Task Manager. This is a known Windows App SDK issue
+([microsoft/WindowsAppSDK#6720](https://github.com/microsoft/WindowsAppSDK/issues/6720)); the
+supported combination for an unpackaged self-contained app is
+`WindowsPackageType=None` **+** `EnableMsixTooling=true`.
+
+### Fixes shipped
+
+| Item | Change |
+| :--- | :--- |
+| `PICXY.App.csproj` | `EnableMsixTooling` = **true** (kept unpackaged + self-contained) → publish now emits `PICXY.Emulator.pri` (2.4 MB, compiled XAML embedded) |
+| `build-all.ps1` | ship-blocking guard: **throws** if no app `.pri` is published (a broken package can no longer be released) |
+| `build-all.ps1` | strips ~90 unused locale folders (180 `.mui` files) → shipped app folder is now 358 files / 230 MB instead of 527 files |
+| `PICXY.exe` launcher | after starting the app it watches it for 6 s; if the app dies it shows a message box with the exact exit code (`0xC000027B`, `0xC0000135`, …) and the log path — a native crash can no longer be silent |
+| CI workflow | new **“Launch smoke test”** step: starts the shipped `PICXY.exe`, waits 25 s, requires a live `PICXY.Emulator` process **and** a real top-level window titled `PICXY Android Emulator` |
+
+### Verified on the Windows runner (run 50131009174)
+
+```
+Resource index: Microsoft.UI.Xaml.Controls.pri, PICXY.Emulator.pri  |  compiled XAML: 0 .xbf files
+  (compiled XAML is embedded in the .pri - no loose .xbf files, which is expected)
+Portable output: 358 files, 230 MB
+PICXY.Emulator processes alive: 1
+Window titles: PICXY Android Emulator
+```
+
+Release **v0.1.0-alpha.25** — portable zip 91.4 MB, MSI 87.5 MB; the zip unpacks to `PICXY\` with
+exactly `PICXY.exe`, `README.txt` and `app\`.
+
+### Why the download is ~90 MB while LDPlayer's offline package is ~700 MB
+
+Different products. LDPlayer/MuMu ship a full VirtualBox-derived hypervisor layer, a custom
+Android image (700 MB–1.5 GB), bundled Google apps, their own graphics translation layer and a
+store — everything in the box. PICXY ships *only the application*, and downloads the official
+Google Android Emulator + system image on first run into
+`%LOCALAPPDATA%\PICXY\Emulator` (~2 GB, SHA-1 verified) because those binaries are licensed
+by Google and change often. Same as Android Studio: thin launcher, engine fetched on demand.
+If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
+system image ≈ 2.2 GB) — planned, not shipped.
+
 ## 4c. Shipped layout: one click, one folder (commercial-parity polish)
 
 The user asked for a folder as simple as LDPlayer/MuMu. The published output now looks the same

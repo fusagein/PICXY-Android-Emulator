@@ -88,8 +88,15 @@ the app: the official **Android Emulator**, **ADB platform-tools** and the **And
 x86_64)** system image (~2 GB, downloaded once, SHA-1 verified against Google's manifest) land in
 `%LOCALAPPDATA%\PICXY\Emulator`. When the banner says **Ready**, create a device and press **Start**.
 
-If a launch ever fails, PICXY does not exit quietly: it shows a message box with the reason and writes
+If a launch ever fails, PICXY does not exit quietly: the `PICXY.exe` launcher watches the app for
+6 seconds, and if it dies it shows a message box with the exact exit code and writes the details to
 `%LOCALAPPDATA%\PICXY\Emulator\logs\startup-crash.log`.
+
+> 💡 **Why ~90 MB and not 700 MB like an offline LDPlayer package?** Because PICXY ships the
+> application only and fetches the official Google Android Emulator, ADB and the Android 14 system
+> image (~2 GB, one time, SHA-1 verified) on first launch — those binaries are licensed by Google
+> and are updated often. A fully offline bundle (app + engine + image ≈ 2.2 GB) is a separate,
+> larger deliverable and is on the roadmap.
 
 ## 🧱 Build From Source
 
