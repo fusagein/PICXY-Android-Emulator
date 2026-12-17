@@ -95,13 +95,10 @@ public sealed partial class CreateDevicePage : UserControl
     {
         EnsureInitialised();
         if (!_initialised) return;
-        if (DevicePreselection.Editing is not null)
-        {
-            ApplyPendingEditing();
-            return;
-        }
-        // Coming back with nothing queued: start from a clean, fully populated "New device" form.
-        if (_editing is null) ResetForm();
+        // Configure: load the device that was queued.
+        if (DevicePreselection.Editing is not null) ApplyPendingEditing();
+        // Otherwise leave whatever is in the form alone - a draft the user is still typing must survive
+        // a trip to another section and back.
     }
 
     /// <summary>Version captions include whether the system image is already on disk, so nobody picks a
