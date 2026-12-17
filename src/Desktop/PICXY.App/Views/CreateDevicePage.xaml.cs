@@ -266,6 +266,22 @@ public sealed partial class CreateDevicePage : UserControl
         {
             var candidate = BuildInstance();
             var errors = candidate.Validate().ToList();
+            if (errors.Count == 0)
+            {
+                // Refuse to save a device that could never boot: its Android version must have a
+                // system image on this PC. Name the releases that are actually installed.
+                var version = AndroidCatalog.Find(candidate.AndroidVersionId);
+                if (version is not null && !_services.Engine.IsSystemImageInstalled(version.SystemImagePackage))
+                {
+                    var installed = AndroidCatalog.Supported
+                        .Where(v => _services.Engine.IsSystemImageInstalled(v.SystemImagePackage))
+                        .Select(v => v.DisplayName)
+                        .ToList();
+                    errors.Add(installed.Count == 0
+                        ? $"No Android system image is installed yet. Open Diagnostics and install one, or use the bundled Android 14 image."
+                        : $"{version.DisplayName} is not installed on this PC. Pick one of the installed versions instead: {string.Join(", ", installed)}.");
+                }
+            }
             ShowValidation(errors);
             if (errors.Count > 0) return;
 

@@ -89,7 +89,11 @@ public sealed class InstanceService
     {
         ArgumentNullException.ThrowIfNull(draft);
         draft.Name = UniqueName(draft.Name);
-        draft.AdbPort = draft.AdbPort <= 0 ? NextAvailableAdbPort() : draft.AdbPort;
+        // Instance.AdbPort defaults to 5555, so every freshly created device used to claim the same
+        // console/ADB port pair and the second device could never start. Give a free port whenever
+        // the requested one is unset or already taken.
+        if (draft.AdbPort <= 0 || Instances.Any(i => i.AdbPort == draft.AdbPort))
+            draft.AdbPort = NextAvailableAdbPort();
 
         var errors = draft.Validate();
         if (errors.Count > 0) throw new InvalidDataException("Invalid device configuration: " + string.Join(" ", errors));
