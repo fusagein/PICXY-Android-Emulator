@@ -144,15 +144,28 @@ $emulatorTarget = Join-Path $out 'emulator'
 if (Test-Path $emulatorTarget) { Remove-Item $emulatorTarget -Recurse -Force }
 Copy-Item $emulatorSource $emulatorTarget -Recurse -Force
 
-# Trim: drop developer headers, the 32-bit-only helpers and the non-x86_64 QEMU engines.
-# PICXY boots x86_64 devices only, so the aarch64/armel/i386 engines (~370 MB) are dead weight.
+# Careful: emulator\lib is NOT development-only. It carries runtime files the emulator needs:
+#   lib\pc-bios\*            QEMU BIOS / VGA ROMs (referenced as "/lib/pc-bios" by qemu-system-x86_64.exe)
+#   lib\advancedFeatures.ini feature flags read at start-up
+#   lib\ca-bundle.pem        TLS roots for the metrics/agents endpoints
+# Deleting the whole folder made emulator.exe / qemu exit immediately with 0xC0000005. Only the
+# genuinely useless parts are removed: CMake glue, headers, .lib import libraries, the 32-bit-only
+# helpers and the non-x86_64 QEMU engines (~370 MB), which PICXY never boots.
 $trim = @(
-    'include', 'lib',
+    'include',
+    'lib/cmake', 'lib/pkgconfig', 'lib/flatbuffers.lib',
     'resources/macros', 'resources/skins'
 )
 foreach ($relative in $trim) {
     $path = Join-Path $emulatorTarget $relative
     if (Test-Path $path) { Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# Belt and braces: these specific files must survive trimming, otherwise the emulator cannot run.
+foreach ($required in @('emulator.exe', 'lib/pc-bios/bios-256k.bin', 'lib/pc-bios/vgabios-stdvga.bin', 'lib/advancedFeatures.ini')) {
+    if (-not (Test-Path (Join-Path $emulatorTarget $required))) {
+        throw "Required emulator runtime file was trimmed away: emulator/$required"
+    }
 }
 foreach ($architecture in @('aarch64', 'armel', 'i386')) {
     foreach ($suffix in @('', '-headless')) {
@@ -232,7 +245,7 @@ $bundle = [ordered]@{
     emulator       = [ordered]@{ url = $emulatorArchive.Url; sha1 = $emulatorArchive.Sha1; sizeBytes = $emulatorArchive.Size }
     systemImage    = [ordered]@{ url = $imageArchive.Url; sha1 = $imageArchive.Sha1; sizeBytes = $imageArchive.Size; storedAs = 'system.img.zst'; compression = "zstd -$ZstdLevel" }
     platformTools  = [ordered]@{ url = 'platform-tools-latest-windows.zip'; note = 'latest, no manifest checksum published by Google' }
-    trimmed        = @('emulator/include', 'emulator/lib', 'emulator/resources/macros', 'emulator/resources/skins', 'qemu aarch64/armel/i386 engines', 'image NOTICE.txt')
+    trimmed        = @('emulator/include', 'emulator/lib/cmake', 'emulator/lib/pkgconfig', 'emulator/lib/flatbuffers.lib', 'emulator/resources/macros', 'emulator/resources/skins', 'qemu aarch64/armel/i386 engines', 'image NOTICE.txt')
 }
 $bundle | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $out 'offline-bundle.json') -Encoding UTF8
 

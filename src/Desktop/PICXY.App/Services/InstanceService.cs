@@ -191,6 +191,18 @@ public sealed class InstanceService
         var errors = instance.Validate();
         if (errors.Count > 0) throw new InvalidDataException(string.Join(" ", errors));
 
+        if (instance.UseHardwareAcceleration)
+        {
+            var hardware = await _services.Hardware.DetectAsync().ConfigureAwait(false);
+            if (!hardware.WhpxAvailable)
+            {
+                throw new InvalidOperationException(
+                    $"'{instance.Name}' asks for hardware acceleration, but WHPX is not available on this PC. " +
+                    "Enable 'Windows Hypervisor Platform' in 'Turn Windows features on or off' and reboot, " +
+                    "or open Configure and switch Hardware acceleration off to boot in software mode (slow).");
+            }
+        }
+
         instance.Status = InstanceStatus.Starting;
         instance.LastError = null;
         InstanceStateChanged?.Invoke(instance);

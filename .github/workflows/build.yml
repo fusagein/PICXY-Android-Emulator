@@ -256,7 +256,12 @@ jobs:
           $u.Dispose()
           $uRoots = $uNames | ForEach-Object { ($_ -split '/')[0] } | Sort-Object -Unique
           if (($uRoots -join '|') -ne 'PICXY') { throw "Update zip must contain exactly one top-level folder named PICXY (got: $($uRoots -join ', '))" }
-          if ($uNames | Where-Object { $_ -like 'PICXY/app/engine/*' }) { throw 'Update zip must not contain app/engine (it is an update-only package)' }
+          # Only the tiny runtime lib patch is allowed under app/engine; nothing else from the engine.
+          $engineEntries = @($uNames | Where-Object { $_ -like 'PICXY/app/engine/*' })
+          $unexpected = @($engineEntries | Where-Object { $_ -notlike 'PICXY/app/engine/emulator/lib/*' })
+          if ($unexpected.Count -gt 0) { throw "Update zip must not carry the engine, only the runtime lib patch (found: $($unexpected[0]))" }
+          if (-not ($uNames -contains 'PICXY/app/engine/emulator/lib/pc-bios/bios-256k.bin')) { throw 'Update zip is missing the emulator runtime lib patch (pc-bios)' }
+          Write-Host ("Update zip engine patch entries: " + $engineEntries.Count)
           if (-not ($uNames -contains 'PICXY/app/PICXY.Emulator.dll')) { throw 'Update zip is missing the application binaries' }
           if (-not ($uNames -contains 'PICXY/PICXY.exe')) { throw 'Update zip is missing the launcher' }
           Write-Host (("Update zip: {0:N0} MB, {1} files, engine excluded" ) -f ((Get-Item $updateZip).Length / 1MB), $uNames.Count)

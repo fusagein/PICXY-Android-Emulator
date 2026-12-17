@@ -32,6 +32,7 @@ public sealed class FirstRunProvisioner
     public bool NeedsProvisioning =>
         !_services.Engine.IsEmulatorInstalled
         || !_services.Engine.IsAdbInstalled
+        || _services.Bundle.MissingEmulatorRuntime().Count > 0
         || DefaultImages.Any(v => !_services.Engine.IsSystemImageInstalled(v.SystemImagePackage));
 
     /// <summary>True when the app can provision itself from the shipped bundle without any download.</summary>
@@ -47,6 +48,20 @@ public sealed class FirstRunProvisioner
 
         try
         {
+            // ── 0. Repair: an engine installed by an older release may be missing runtime files
+            //        (emulator\lib\pc-bios etc.). Restore them from the bundled copy, no download.
+            if (_services.Bundle.IsAvailable && _services.Bundle.MissingEmulatorRuntime().Count > 0)
+            {
+                Report("Restoring missing emulator runtime files from the bundled copy…", 2);
+                var restored = await _services.Bundle.RepairEmulatorRuntimeAsync(ct).ConfigureAwait(false);
+                if (restored > 0)
+                {
+                    _services.Logger.Info("Provisioning", $"Repaired the installed emulator engine ({restored} file(s) restored from the bundle).");
+                    Report("Engine repaired — nothing was downloaded.", 100);
+                    return !NeedsProvisioning;
+                }
+            }
+
             // ── 1. Local bundle first: everything is already on disk ────────────────
             if (_services.Bundle.IsAvailable && NeedsProvisioning)
             {

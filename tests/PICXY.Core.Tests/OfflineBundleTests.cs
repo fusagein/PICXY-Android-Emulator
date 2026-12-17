@@ -63,6 +63,31 @@ public sealed class OfflineBundleTests : IDisposable
         Assert.False(bundle.RequiresImageExpansion);
     }
 
+    /// <summary>emulator\\lib is a runtime folder (pc-bios ROMs, advancedFeatures.ini, ca-bundle.pem):
+    /// trimming it made emulator.exe exit with 0xC0000005. The bundle must report those files missing.</summary>
+    [Fact]
+    public void Missing_emulator_runtime_is_reported_when_emulator_lib_is_absent()
+    {
+        var paths = PicxyPaths.Default(_root);
+        paths.EnsureCreated();
+        var engine = Path.Combine(paths.EngineRoot, "emulator");
+        Directory.CreateDirectory(engine);
+        File.WriteAllText(Path.Combine(engine, "emulator.exe"), "stub");
+
+        var bundle = new OfflineBundle(paths, new SilentLogger());
+        var missing = bundle.MissingEmulatorRuntime();
+        Assert.Contains("lib\\pc-bios\\bios-256k.bin", missing);
+        Assert.Contains("lib\\advancedFeatures.ini", missing);
+
+        foreach (var relative in OfflineBundle.RequiredEmulatorRuntime)
+        {
+            var file = Path.Combine(engine, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "x");
+        }
+        Assert.Empty(bundle.MissingEmulatorRuntime());
+    }
+
     /// <summary>A bundle whose .pri/source.properties/system.img.zst are present must be detected as needing expansion.</summary>
     [Fact]
     public void Requires_engine_folder_layout_is_checked_for_the_compressed_image()

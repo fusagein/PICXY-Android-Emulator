@@ -69,9 +69,11 @@ public sealed class EmulatorProcessManager : IDisposable
             "-netspeed", "full",
             "-gpu", instance.GpuMode switch
             {
-                GpuMode.Host => "host",
-                GpuMode.AngleIndirect => "angle_indirect",
-                GpuMode.AngleD3D11 => "angle_indirect",
+                // Software CPU emulation (no WHPX) runs on a machine that usually has no usable
+                // host GPU either; forcing host/angle there crashes the renderer, so use SwiftShader.
+                GpuMode.Host => instance.UseHardwareAcceleration ? "host" : "swiftshader_indirect",
+                GpuMode.AngleIndirect => instance.UseHardwareAcceleration ? "angle_indirect" : "swiftshader_indirect",
+                GpuMode.AngleD3D11 => instance.UseHardwareAcceleration ? "angle_indirect" : "swiftshader_indirect",
                 GpuMode.SwiftShader => "swiftshader_indirect",
                 _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader_indirect"
             }
@@ -95,6 +97,11 @@ public sealed class EmulatorProcessManager : IDisposable
         // This makes the adb serial (emulator-5554) deterministic for every PCIXY instance.
         args.Add("-port"); args.Add((instance.AdbPort - 1).ToString());
 
+        // Hardware acceleration:
+        //   on  -> -accel on   (WHPX / AEHD; the emulator refuses to start if no accelerator exists)
+        //   off -> -accel off  + ANDROID_I_WANT_MY_TCG=yes (software TCG; slow, but it does boot)
+        // Note: since emulator 33.x '-accel off' is rejected unless ANDROID_I_WANT_MY_TCG=yes is set
+        // in the environment - the flag alone made the process exit with code 1 immediately.
         args.Add("-accel");
         args.Add(instance.UseHardwareAcceleration ? "on" : "off");
 
@@ -163,6 +170,14 @@ public sealed class EmulatorProcessManager : IDisposable
         startInfo.Environment["ANDROID_HOME"] = _sdkRoot;
         startInfo.Environment["ANDROID_AVD_HOME"] = _avdHome;
         startInfo.Environment["ANDROID_USER_HOME"] = _avdHome;
+        if (!instance.UseHardwareAcceleration)
+        {
+            // Required for '-accel off' (software CPU emulation) on emulator 33+.
+            startInfo.Environment["ANDROID_I_WANT_MY_TCG"] = "yes";
+            // Let the guest render in software too: a host GPU is usually absent when there is no
+            // hypervisor, and forcing host GPU there crashes the renderer.
+            startInfo.Environment["LIBGL_ALWAYS_SOFTWARE"] = "1";
+        }
 
         try
         {

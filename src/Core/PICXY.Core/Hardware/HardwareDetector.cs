@@ -56,6 +56,40 @@ public sealed class HardwareDetector : IHardwareAdvisor
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
+    // ── Windows Hypervisor Platform availability ────────────────────────────────
+    // WinHvPlatform.dll is present whenever the "Windows Hypervisor Platform" optional feature is
+    // installed. WHvGetCapability(WHvCapabilityCodeHypervisorPresent) works for a standard user,
+    // unlike "Get-WindowsOptionalFeature -Online" which needs an elevated PowerShell and silently
+    // returned nothing -> PICXY reported WHPX=False on machines where it was actually available.
+    private const uint WHvCapabilityCodeHypervisorPresent = 0x00000000;
+
+    [DllImport("WinHvPlatform.dll", CallingConvention = CallingConvention.Winapi)]
+    private static extern int WHvGetCapability(uint capabilityCode, out ulong capabilityBuffer, uint capabilityBufferSizeInBytes, out uint writtenSizeInBytes);
+
+    /// <summary>True when the Windows Hypervisor Platform API is installed and reports a hypervisor.</summary>
+    private static bool ProbeWhpxApi()
+    {
+        try
+        {
+            var hr = WHvGetCapability(WHvCapabilityCodeHypervisorPresent, out var present, sizeof(ulong), out _);
+            return hr == 0 && present != 0;
+        }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+        catch { return false; }
+    }
+
+    /// <summary>Feature-presence check that needs no elevation: the WinHvPlatform.dll service file exists.</summary>
+    private static bool WhpxFeatureFilePresent()
+    {
+        try
+        {
+            var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            return !string.IsNullOrEmpty(system) && File.Exists(Path.Combine(system, "WinHvPlatform.dll"));
+        }
+        catch { return false; }
+    }
+
     /// <summary>Installed physical memory in bytes via GlobalMemoryStatusEx (no elevation needed).</summary>
     public static long GetTotalPhysicalMemory()
     {
@@ -105,7 +139,7 @@ public sealed class HardwareDetector : IHardwareAdvisor
         var storage = DetectFreeStorage();
         var (hypervisor, whpx) = DetectVirtualization();
 
-        _logger.Info("Hardware", $"Detected {osDescription} (build {build}), {cpu.Model} ({cpu.LogicalCores} cores), {totalRam / 1024 / 1024} MB RAM, {gpus.Count} GPU(s), WHPX={whpx}");
+        _logger.Info("Hardware", $"Detected {osDescription} (build {build}), {cpu.Model} ({cpu.LogicalCores} cores), {totalRam / 1024 / 1024} MB RAM, {gpus.Count} GPU(s), WHPX={whpx}, HypervisorPresent={hypervisor}");
 
         return new HardwareSnapshot
         {
@@ -211,12 +245,21 @@ public sealed class HardwareDetector : IHardwareAdvisor
         }
 
         // The Windows Hypervisor Platform optional feature (needed by the Android Emulator when Hyper-V is active).
-        try
+        // 1. The real API probe: no elevation, no PowerShell, no guessing.
+        if (ProbeWhpxApi()) whpx = true;
+
+        // 2. Fall back to the optional-feature query (works on an elevated process), then to the
+        //    presence of the WinHvPlatform.dll service file (works for every user).
+        if (!whpx)
         {
-            var outText = RunPowerShell("Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform | Select-Object -ExpandProperty State");
-            whpx = outText?.Contains("Enabled", StringComparison.OrdinalIgnoreCase) == true;
+            try
+            {
+                var outText = RunPowerShell("Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform | Select-Object -ExpandProperty State");
+                whpx = outText?.Contains("Enabled", StringComparison.OrdinalIgnoreCase) == true;
+            }
+            catch (Exception ex) { _logger.Debug("Hardware", $"WHPX feature query failed: {ex.Message}"); }
         }
-        catch (Exception ex) { _logger.Debug("Hardware", $"WHPX feature query failed: {ex.Message}"); }
+        if (!whpx && WhpxFeatureFilePresent()) whpx = true;
 
         // If the feature is enabled but no hypervisor is running the API will still report availability at runtime.
         if (!whpx && hypervisor)

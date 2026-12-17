@@ -65,6 +65,7 @@ public sealed partial class CreateDevicePage : UserControl
             QuickBootSwitch.IsOn = true;
             AccelerationSwitch.IsOn = true;
             AudioSwitch.IsOn = true;
+            _ = ShowAccelerationHintAsync();
             WifiSwitch.IsOn = true;
             HeadlessSwitch.IsOn = false;
 
@@ -164,6 +165,21 @@ public sealed partial class CreateDevicePage : UserControl
             var index = items.ToList().IndexOf(value);
             if (index >= 0) box.SelectedIndex = index;
         }
+    }
+
+    /// <summary>Explains what the Hardware acceleration switch means on THIS PC, using the real
+    /// WHPX probe: with acceleration on and no WHPX the emulator refuses to start.</summary>
+    private async Task ShowAccelerationHintAsync()
+    {
+        if (_services is null || AccelerationHint is null) return;
+        try
+        {
+            var hardware = await _services.Hardware.DetectAsync();
+            AccelerationHint.Text = hardware.WhpxAvailable
+                ? "WHPX is available on this PC — keep this On for near-native speed."
+                : "WHPX is not available on this PC. Turn this Off to boot with software emulation (slow but works), or enable 'Windows Hypervisor Platform' in Windows features and reboot.";
+        }
+        catch { /* the hint is cosmetic */ }
     }
 
     private void OnVersionChanged(object sender, SelectionChangedEventArgs e)

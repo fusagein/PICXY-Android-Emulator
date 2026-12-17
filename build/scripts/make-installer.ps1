@@ -62,8 +62,20 @@ if (Test-Path $updateStaging) { Remove-Item $updateStaging -Recurse -Force }
 $updateRoot = Join-Path $updateStaging 'PICXY'
 New-Item -ItemType Directory -Force -Path $updateRoot | Out-Null
 Copy-Item -Path (Join-Path $appDir '*') -Destination $updateRoot -Recurse -Force
+# The update carries no app\engine\ (2 GB, identical between builds) with ONE deliberate
+# exception: app\engine\emulator\lib (~2.4 MB). That folder holds the QEMU BIOS ROMs
+# (pc-bios), advancedFeatures.ini and ca-bundle.pem which the emulator needs at start-up and which
+# older builds trimmed away by mistake. Shipping it means the update zip also repairs an existing
+# installation instead of only replacing the application.
 $engineInUpdate = Join-Path $updateRoot 'app/engine'
 if (Test-Path $engineInUpdate) { Remove-Item $engineInUpdate -Recurse -Force }
+$engineLib = Join-Path $appDir 'app/engine/emulator/lib'
+if (Test-Path $engineLib) {
+    $libTarget = Join-Path $updateRoot 'app/engine/emulator/lib'
+    New-Item -ItemType Directory -Force -Path (Split-Path $libTarget) | Out-Null
+    Copy-Item -Path $engineLib -Destination $libTarget -Recurse -Force
+    Write-Host ("Update archive: bundling the emulator runtime lib patch ({0} files)" -f (Get-ChildItem $libTarget -Recurse -File).Count)
+}
 
 $updateZip = Join-Path $outDir "PICXY-Android-Emulator-update-win-x64-v$Version.zip"
 if (Test-Path $updateZip) { Remove-Item $updateZip -Force }

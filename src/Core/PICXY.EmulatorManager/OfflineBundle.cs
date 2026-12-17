@@ -186,6 +186,85 @@ public sealed class OfflineBundle
     }
 
     /// <summary>
+    /// Runtime files emulator.exe and qemu-system-x86_64.exe need at start-up. They live under
+    /// emulator\lib, which is NOT a development folder: pc-bios holds the BIOS/VGA ROMs QEMU loads
+    /// (referenced as "/lib/pc-bios"), advancedFeatures.ini carries the feature flags and
+    /// ca-bundle.pem the TLS roots. If they are missing the process dies immediately with 0xC0000005.
+    /// </summary>
+    public static readonly string[] RequiredEmulatorRuntime =
+    [
+        "lib\\pc-bios\\bios-256k.bin",
+        "lib\\pc-bios\\bios.bin",
+        "lib\\pc-bios\\vgabios-stdvga.bin",
+        "lib\\pc-bios\\vgabios-virtio.bin",
+        "lib\\advancedFeatures.ini",
+        "lib\\ca-bundle.pem",
+        "lib\\hardware-properties.ini"
+    ];
+
+    /// <summary>Returns the runtime files that are missing from the installed engine (empty when healthy).</summary>
+    public IReadOnlyList<string> MissingEmulatorRuntime()
+    {
+        var emulatorTarget = Path.Combine(_paths.EngineRoot, "emulator");
+        if (!File.Exists(Path.Combine(emulatorTarget, "emulator.exe"))) return [];
+        return RequiredEmulatorRuntime.Where(relative => !File.Exists(Path.Combine(emulatorTarget, relative))).ToList();
+    }
+
+    /// <summary>
+    /// Restores missing emulator runtime files from the bundled copy (hard link preferred, so it
+    /// costs no disk). This is the repair path for installations created by an older release whose
+    /// trimming removed emulator\lib. Returns the number of files restored; 0 when nothing was
+    /// missing or the bundle cannot supply them.
+    /// </summary>
+    public async Task<int> RepairEmulatorRuntimeAsync(CancellationToken ct = default)
+    {
+        var missing = MissingEmulatorRuntime();
+        if (missing.Count == 0 || BundleRoot is null) return 0;
+
+        var bundledEmulator = Path.Combine(BundleRoot, "emulator");
+        var targetEmulator = Path.Combine(_paths.EngineRoot, "emulator");
+        var restored = 0;
+
+        await Task.Run(() =>
+        {
+            var bundledLib = Path.Combine(bundledEmulator, "lib");
+            if (Directory.Exists(bundledLib))
+            {
+                // Restore the whole runtime lib tree (pc-bios + the .ini/.pem files, ~2.4 MB).
+                // Nothing already in place is overwritten: this only fills the gaps.
+                CopyDirectory(bundledLib, Path.Combine(targetEmulator, "lib"), overwrite: false);
+                var missingAfter = RequiredEmulatorRuntime.Count(r => !File.Exists(Path.Combine(targetEmulator, r)));
+                if (missingAfter == 0)
+                    restored = Directory.EnumerateFiles(bundledLib, "*", SearchOption.AllDirectories).Count();
+            }
+
+            if (restored == 0)
+            {
+                // Bundle without lib: restore individual files if they are present anywhere.
+                foreach (var relative in RequiredEmulatorRuntime)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var target = Path.Combine(targetEmulator, relative);
+                    if (File.Exists(target)) continue;
+                    var source = Path.Combine(bundledEmulator, relative);
+                    if (!File.Exists(source)) continue;
+                    var directory = Path.GetDirectoryName(target);
+                    if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                    if (!TryCreateLink(source, target)) TryCopy(source, target);
+                    if (File.Exists(target)) restored++;
+                }
+            }
+        }, ct).ConfigureAwait(false);
+
+        if (restored > 0)
+            _logger.Info("Bundle", $"Restored {restored} missing emulator runtime file(s) from {bundledEmulator}");
+        else
+            _logger.Warn("Bundle", "Emulator runtime files are missing and the bundled copy does not contain them either; a full download of the portable zip is required once.");
+
+        return restored;
+    }
+
+    /// <summary>
     /// Copies a folder tree into the local engine directory. Each file is first tried as a hard
     /// link (instant, uses no extra disk when the bundle is on the same NTFS volume) and falls
     /// back to a plain copy. This is what keeps a 700 MB emulator install practically free.
