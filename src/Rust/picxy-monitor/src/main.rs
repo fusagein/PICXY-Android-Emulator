@@ -47,6 +47,11 @@ mod win {
             kernel: *mut FileTime,
             user: *mut FileTime,
         ) -> i32;
+    }
+
+    // GetProcessMemoryInfo is exported by psapi.dll, not kernel32.dll.
+    #[link(name = "psapi")]
+    extern "system" {
         pub fn GetProcessMemoryInfo(
             handle: *mut c_void,
             counters: *mut ProcessMemoryCounters,

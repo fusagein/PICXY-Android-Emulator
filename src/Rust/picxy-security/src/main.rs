@@ -230,7 +230,6 @@ fn signature_status(path: &Path) -> String {
     const WTD_UI_NONE: u32 = 2;
     const WTD_REVOKE_NONE: u32 = 0;
     const WTD_STATEACTION_VERIFY: u32 = 1;
-    const WTD_CHOICE_FILE: u32 = 1;
     const WTD_REVOCATION_CHECK_NONE: u32 = 0x00000010;
 
     let mut wide: Vec<u16> = OsStr::new(path).encode_wide().collect();
