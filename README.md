@@ -67,9 +67,29 @@ PICXY-Android-Emulator/
 ## 🚀 Download & Install
 
 1. Open [Releases](https://github.com/fusagein/PICXY-Android-Emulator/releases/latest).
-2. Download `PICXY-Android-Emulator-Setup-x64.msi` (installer) or `PICXY-Android-Emulator-portable-x64.zip`.
-3. On first launch run **Diagnostics → Install Emulator Engine** to fetch the official Android Emulator
-   binary and a system image (Android 13–16) into `%LOCALAPPDATA%\PICXY\Emulator\engine`.
+2. Pick one:
+   * **Installer** — `PICXY-Android-Emulator-Setup-x64-v0.1.0.msi` (per-user, no admin rights). It adds
+     Start-menu and desktop shortcuts that launch **PICXY**.
+   * **Portable** — `PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip`. Extract it and you get **one**
+     folder, `PICXY\`, containing exactly three items:
+
+     ```
+     PICXY\
+     ├── PICXY.exe      👈 double-click this — the only file you need
+     ├── README.txt     quick start, 15 lines
+     └── app\           the application itself (do not move files out of it)
+     ```
+3. Double-click **`PICXY.exe`**. That is the whole install procedure.
+
+### 🪄 First launch is automatic
+
+Nothing to configure. PICXY provisions its own engine on the first run and shows the progress right in
+the app: the official **Android Emulator**, **ADB platform-tools** and the **Android 14 (Google APIs,
+x86_64)** system image (~2 GB, downloaded once, SHA-1 verified against Google's manifest) land in
+`%LOCALAPPDATA%\PICXY\Emulator`. When the banner says **Ready**, create a device and press **Start**.
+
+If a launch ever fails, PICXY does not exit quietly: it shows a message box with the reason and writes
+`%LOCALAPPDATA%\PICXY\Emulator\logs\startup-crash.log`.
 
 ## 🧱 Build From Source
 
@@ -111,7 +131,7 @@ light.exe build/wix/PICXY.wixobj -o PICXY-Android-Emulator-Setup-x64.msi
 | Rust tools (`picxy-system`, `picxy-monitor`, `picxy-security`) | ✅ build + tests green |
 | C++ `PICXY.IPC` (`picxy-telemetry`) | ✅ build + tests green |
 | WinUI 3 app (9 pages, XAML + C#) | ✅ C# compiled; XAML compiled in the Windows CI job |
-| MSI installer + portable zip | ⏳ produced by the `windows` CI job |
+| MSI installer + portable zip | ✅ built and published by the `windows` CI job (527-file portable, one `PICXY\` folder) |
 | Real Android boot | ✅ implemented through the official Android Emulator + WHPX engine |
 
 Not yet done in v0.1: on-screen key-mapping overlay, GPU-utilisation/temperature display,

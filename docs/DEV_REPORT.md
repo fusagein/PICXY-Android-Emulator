@@ -115,6 +115,42 @@ process exits before it is visible.
 * Portable zip now extracts to a single `PICXY-<version>/` folder with a `README.txt`; PDB/XML
   files are stripped from the publish output (`DebugType=none`) to keep the folder clean.
 
+## 4c. Shipped layout: one click, one folder (commercial-parity polish)
+
+The user asked for a folder as simple as LDPlayer/MuMu. The published output now looks the same
+on disk (MSI install folder) and in the portable zip:
+
+```
+PICXY\
+├── PICXY.exe      native Win32 launcher (48 KB, own icon + version resource) - the only click target
+├── README.txt     15-line quick start
+└── app\           527 files: the self-contained WinUI 3 app (+ app\tools\picxy-*.exe)
+```
+
+The zip therefore unpacks to **one** folder named `PICXY`, whose top level has exactly three
+items. `PICXY.exe` locates `app\PICXY.Emulator.exe`, starts it in the right working directory
+and - if anything is missing - shows a message box naming the missing path instead of doing
+nothing. The Start-menu and desktop shortcuts created by the MSI point at `PICXY.exe` too.
+
+The CI verifies this contract on every push (step *"Verify artifacts and shipped folder layout"*):
+- `artifacts/app` top level must be exactly `PICXY.exe`, `README.txt`, `app`;
+- the portable zip must contain exactly one top-level folder, `PICXY`;
+- the launcher must exist and be a real PE binary (> 4 KB).
+
+### WiX fixes found while re-generating the installer for the new layout
+
+| Error | Cause | Fix |
+| :--- | :--- | :--- |
+| `RC2135 file not found: D:\b\…\bssets\branding\picxy.ico` | `rc.exe` treats a backslash inside a quoted path as an escape, so `\assets` lost its `a` | feed the icon path with forward slashes |
+| `CNDL0062 Component/@Directory cannot be specified when nested under a Directory` | per-folder `RemoveFolder` components had `Directory="…"` attributes | move them inside the matching `<Directory>` element |
+| `LGHT0094 Unresolved reference to symbol 'Directory:dirN'` | components were referenced from a `ComponentGroup` in a `Fragment` via `Component/@Directory`; the linker resolved only the top-level one of ~90 folders | emit **every** `<Component>` inside its own `<Directory>` element (no cross-section Directory references) |
+| `ICE21 Component 'cmpNNNN' does not belong to any Feature` | components nested in the `Directory` tree were not listed in a `Feature` | emit one `<ComponentRef>` per component (622 total) |
+
+Result: green CI run **50124747888** → prerelease **v0.1.0-alpha.22** with
+`PICXY-Android-Emulator-Setup-x64-v0.1.0.msi` (87.9 MB) and
+`PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip` (92.6 MB, 527 files, top level `PICXY.exe`,
+`README.txt`, `app\`).
+
 ## 5. Next development tasks
 
 1. **Phase 2 verification** — run the Windows CI job, boot Android 14 end-to-end, capture cold/quick boot timings and idle CPU/RAM into `tests/performance/`.
@@ -131,4 +167,5 @@ gh run watch            # after the CI completes
 # or download the artifacts from the latest prerelease
 ```
 
-Then: **Diagnostics → Install emulator engine → Install ADB → Install a system image → Create Device → Start.**
+Then: **double-click `PICXY.exe` (or the Start-menu shortcut) → wait for the automatic first-run
+provisioning banner to reach Ready → Create Device → Start.**
