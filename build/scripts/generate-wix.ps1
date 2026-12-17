@@ -33,12 +33,29 @@ $upgradeCode = '{B4E8F1A2-3C5D-4E7F-9A0B-1C2D3E4F5A6B}'
 $manufacturer = 'PICXY STUDIO'
 $productName = 'PICXY Android Emulator'
 
+# Deterministic, collision-free component GUIDs: UUID-v5 style name-based hash of the
+# file's path relative to the publish root. WiX 3's Guid="*" hashes only directory+file
+# name, which collides when the same file name appears in several sub-folders.
+function Get-StableGuid([string]$name) {
+    $sha1 = [System.Security.Cryptography.SHA1]::Create()
+    try {
+        $bytes = $sha1.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("PICXY.AndroidEmulator.Component." + $name))
+    } finally { $sha1.Dispose() }
+    $guid = New-Object byte[] 16
+    [Array]::Copy($bytes, $guid, 16)
+    $guid[7] = ($guid[7] -band 0x0F) -bor 0x50   # version 5
+    $guid[8] = ($guid[8] -band 0x3F) -bor 0x80   # RFC 4122 variant
+    return ([guid]::new($guid)).ToString().ToUpperInvariant()
+}
+
 # Build the file components first so the file count is known for the summary.
 $appComponents = New-Object System.Collections.Generic.List[string]
 $index = 0
 $files = Get-ChildItem -Path $source -Recurse -File | Where-Object { $_.FullName -notmatch '\\tools\\' }
 foreach ($file in $files) {
-    $appComponents.Add(("        <Component Id=`"cmp{0:D4}`" Guid=`"*`">" -f $index))
+    $relative = $file.FullName.Substring($source.Length).TrimStart('\').Replace('\', '/')
+    $componentGuid = Get-StableGuid $relative
+    $appComponents.Add(("        <Component Id=`"cmp{0:D4}`" Guid=`"$componentGuid`">" -f $index))
     $appComponents.Add(("          <File Id=`"fil{0:D4}`" Source=`"$($file.FullName)`" KeyPath=`"yes`" />" -f $index))
     $appComponents.Add('        </Component>')
     $index++
@@ -49,7 +66,8 @@ $toolsDir = Join-Path $source 'tools'
 if (Test-Path $toolsDir) {
     $t = 0
     foreach ($tool in (Get-ChildItem -Path $toolsDir -File -Filter '*.exe')) {
-        $toolComponents.Add(("        <Component Id=`"cmptool{0:D2}`" Guid=`"*`">" -f $t))
+        $toolGuid = Get-StableGuid ('tools/' + $tool.Name)
+        $toolComponents.Add(("        <Component Id=`"cmptool{0:D2}`" Guid=`"$toolGuid`">" -f $t))
         $toolComponents.Add(("          <File Id=`"filtool{0:D2}`" Source=`"$($tool.FullName)`" KeyPath=`"yes`" />" -f $t))
         $toolComponents.Add('        </Component>')
         $t++
@@ -86,7 +104,7 @@ Add '      <Directory Id="DesktopFolder" />'
 Add '    </Directory>'
 Add ''
 Add '    <DirectoryRef Id="ApplicationProgramsFolder">'
-Add '      <Component Id="StartMenuShortcut" Guid="*">'
+Add ("      <Component Id=`"StartMenuShortcut`" Guid=`"$(Get-StableGuid 'shortcut/startmenu')`">")
 Add '        <Shortcut Id="StartMenuShortcut" Name="PICXY Android Emulator"'
 Add '                  Description="Native Windows Android emulator"'
 Add '                  Target="[INSTALLFOLDER]PICXY.Emulator.exe" WorkingDirectory="INSTALLFOLDER" />'
@@ -96,7 +114,7 @@ Add '      </Component>'
 Add '    </DirectoryRef>'
 Add ''
 Add '    <DirectoryRef Id="DesktopFolder">'
-Add '      <Component Id="DesktopShortcut" Guid="*">'
+Add ("      <Component Id=`"DesktopShortcut`" Guid=`"$(Get-StableGuid 'shortcut/desktop')`">")
 Add '        <Shortcut Id="DesktopShortcut" Name="PICXY Android Emulator"'
 Add '                  Target="[INSTALLFOLDER]PICXY.Emulator.exe" WorkingDirectory="INSTALLFOLDER" />'
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />'
