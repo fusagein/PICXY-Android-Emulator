@@ -32,10 +32,12 @@ Outputs:
 
 ```
 artifacts/
-├── app/PICXY.Emulator.exe            self-contained WinUI 3 app (+ tools/*.exe)
+├── app/PICXY.exe                     native launcher — the single click target
+├── app/README.txt                    quick start
+├── app/app/                          self-contained WinUI 3 app (+ app/tools/*.exe)
 ├── bin/picxy-*.exe                   native companion tools
 ├── PICXY-Android-Emulator-Setup-x64-v0.1.0.msi
-└── PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip
+└── PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip   (unpacks to one folder: PICXY/)
 ```
 
 ## Step by step

@@ -22,31 +22,18 @@ Set-Location $root
 
 $appDir = Join-Path $root 'artifacts/app'
 $outDir = Join-Path $root 'artifacts'
-if (-not (Test-Path (Join-Path $appDir 'PICXY.Emulator.exe'))) {
-    throw "Desktop build not found. Run build/scripts/build-all.ps1 first."
+if (-not (Test-Path (Join-Path $appDir 'PICXY.exe'))) {
+    throw "Desktop build not found (PICXY.exe missing). Run build/scripts/build-all.ps1 first."
 }
 
 # ── Portable archive ──────────────────────────────────────────────────────────
-# The zip contains a single top-level folder "PICXY" so extracting it never litters a Downloads
-# directory. Add a short README inside so the folder explains itself.
-$readme = @'
-PICXY Android Emulator (portable)
-=================================
-
-Run  PICXY.Emulator.exe  to start.
-
-First launch downloads the official Android Emulator, ADB platform-tools and the Android 14
-system image (~2 GB, one time) into %LOCALAPPDATA%\PICXY\Emulator\engine.
-No installer and no administrator rights are required.
-
-Keep this folder together - PICXY.Emulator.exe needs the DLLs beside it.
-The  tools\  folder holds PICXY native helpers (telemetry, hashing, hardware probe).
-'@
-Set-Content -Path (Join-Path $appDir 'README.txt') -Value $readme -Encoding ASCII
-
+# The zip unpacks to ONE folder, "PICXY", whose top level holds just three items:
+#   PICXY.exe   - the file to double-click (native launcher)
+#   README.txt  - quick start, written by build-all.ps1
+#   app\        - the self-contained application (runtime + WinUI + PICXY DLLs)
 $staging = Join-Path $outDir 'portable-staging'
 if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
-$portableRoot = Join-Path $staging "PICXY-$Version"
+$portableRoot = Join-Path $staging 'PICXY'
 New-Item -ItemType Directory -Force -Path $portableRoot | Out-Null
 Copy-Item -Path (Join-Path $appDir '*') -Destination $portableRoot -Recurse -Force
 
@@ -54,7 +41,7 @@ $zip = Join-Path $outDir "PICXY-Android-Emulator-portable-win-x64-v$Version.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $zip -CompressionLevel Optimal
 Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
-Write-Host "Portable archive: $zip"
+Write-Host "Portable archive: $zip (single top-level folder: PICXY\\)"
 
 if ($PortableOnly) { exit 0 }
 

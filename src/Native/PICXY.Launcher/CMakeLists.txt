@@ -1,0 +1,12 @@
+add_executable(picxy-launcher WIN32 launcher.cpp)
+set_target_properties(picxy-launcher PROPERTIES OUTPUT_NAME "PICXY")
+if(MSVC)
+    target_compile_options(picxy-launcher PRIVATE /W4 /permissive- /utf-8)
+    target_link_libraries(picxy-launcher PRIVATE shell32 user32)
+    # Real product metadata + icon so Explorer shows the PICXY icon and a sensible name.
+    file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/assets/branding/picxy.ico" PICXY_ICON_PATH)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/assets/branding/picxy.ico")
+        configure_file(launcher.rc.in "${CMAKE_CURRENT_BINARY_DIR}/launcher.rc" @ONLY)
+        target_sources(picxy-launcher PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/launcher.rc")
+    endif()
+endif()

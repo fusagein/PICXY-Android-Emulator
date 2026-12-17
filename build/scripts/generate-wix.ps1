@@ -4,9 +4,15 @@
     Generates the complete WiX v3 source for the PICXY MSI from the published app directory.
 
 .DESCRIPTION
-    One <Component> is emitted per file in artifacts/app (plus artifacts/app/tools/*.exe), with the
-    Start-menu and desktop shortcuts and a per-user install scope. Because the file list is derived
-    from the actual publish output, the installer stays correct as the .NET output changes.
+    The shipped layout (identical to the portable archive) is:
+
+        PICXY.exe        native launcher, the single click target
+        README.txt       quick start
+        app\             the self-contained WinUI 3 application (runtime + DLLs, incl. app\tools\)
+
+    This script mirrors exactly that layout into the per-user install folder
+    (%LOCALAPPDATA%\PICXY\Android Emulator): one <Component> per file, one <Directory>
+    per sub-folder, Start-menu and desktop shortcuts pointing at PICXY.exe.
 
     The generated file is self-contained and compiles with:
         candle -arch x64 installer/wix/PICXY.generated.wxs -o build/wix/PICXY.wixobj
@@ -27,6 +33,7 @@ Set-Location $root
 
 $source = Join-Path $root $SourceDir
 if (-not (Test-Path $source)) { throw "Published app directory not found: $source" }
+if (-not (Test-Path (Join-Path $source 'PICXY.exe'))) { throw "Launcher not found: $source\PICXY.exe (run build-all.ps1 first)" }
 
 $productId = '{7C1B2C4E-9D3A-4F6B-8A21-5E0D3C9B7F10}'
 $upgradeCode = '{B4E8F1A2-3C5D-4E7F-9A0B-1C2D3E4F5A6B}'
@@ -34,8 +41,7 @@ $manufacturer = 'PICXY STUDIO'
 $productName = 'PICXY Android Emulator'
 
 # Deterministic, collision-free component GUIDs: UUID-v5 style name-based hash of the
-# file's path relative to the publish root. WiX 3's Guid="*" hashes only directory+file
-# name, which collides when the same file name appears in several sub-folders.
+# file's path relative to the publish root.
 function Get-StableGuid([string]$name) {
     $sha1 = [System.Security.Cryptography.SHA1]::Create()
     try {
@@ -48,34 +54,73 @@ function Get-StableGuid([string]$name) {
     return ([guid]::new($guid)).ToString().ToUpperInvariant()
 }
 
-# Build the file components first so the file count is known for the summary.
-$appComponents = New-Object System.Collections.Generic.List[string]
-$index = 0
-$files = Get-ChildItem -Path $source -Recurse -File | Where-Object { $_.FullName -notmatch '\\tools\\' }
-foreach ($file in $files) {
+# ── Collect the directory tree (relative paths, '/' separated) ────────────────
+$allFiles = Get-ChildItem -Path $source -Recurse -File
+$dirIds = @{}          # relative dir ("app", "app/tools") -> WiX directory Id
+$dirOrder = New-Object System.Collections.Generic.List[string]
+$dirCounter = 0
+
+function Register-Dir([string]$relativeDir) {
+    if ($relativeDir -eq '' -or $dirIds.ContainsKey($relativeDir)) { return }
+    $script:dirCounter++
+    $dirIds[$relativeDir] = ('dir' + $script:dirCounter)
+    $dirOrder.Add($relativeDir)
+}
+foreach ($file in $allFiles) {
     $relative = $file.FullName.Substring($source.Length).TrimStart('\').Replace('\', '/')
-    $componentGuid = Get-StableGuid $relative
-    $appComponents.Add(("        <Component Id=`"cmp{0:D4}`" Guid=`"$componentGuid`">" -f $index))
-    # Per-user installs (LocalAppDataFolder) must key each component on an HKCU registry value
-    # instead of the file itself (WiX ICE38).
-    $appComponents.Add(("          <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"cmp{0:D4}`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />" -f $index))
-    $appComponents.Add(("          <File Id=`"fil{0:D4}`" Source=`"$($file.FullName)`" />" -f $index))
-    $appComponents.Add('        </Component>')
+    $dir = ($relative -replace '/[^/]+$', '')
+    while ($dir -ne '' -and -not $dirIds.ContainsKey($dir)) {
+        Register-Dir $dir
+        $dir = ($dir -replace '/[^/]+$', '')
+    }
+}
+
+# ── Components (one per file) ─────────────────────────────────────────────────
+$components = New-Object System.Collections.Generic.List[string]
+$index = 0
+foreach ($file in ($allFiles | Sort-Object FullName)) {
+    $relative = $file.FullName.Substring($source.Length).TrimStart('\').Replace('\', '/')
+    $dir = ($relative -replace '/[^/]+$', '')
+    $guid = Get-StableGuid $relative
+    $directoryAttr = ''
+    if ($dir -ne '') { $directoryAttr = " Directory=`"$($dirIds[$dir])`"" }
+    $components.Add(("      <Component Id=`"cmp{0:D4}`" Guid=`"$guid`"$directoryAttr>" -f $index))
+    # Per-user installs must key each component on an HKCU registry value (WiX ICE38).
+    $components.Add(("        <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"cmp{0:D4}`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />" -f $index))
+    $components.Add(("        <File Id=`"fil{0:D4}`" Source=`"$($file.FullName)`" />" -f $index))
+    $components.Add('      </Component>')
     $index++
 }
 
-$toolComponents = New-Object System.Collections.Generic.List[string]
-$toolsDir = Join-Path $source 'tools'
-if (Test-Path $toolsDir) {
-    $t = 0
-    foreach ($tool in (Get-ChildItem -Path $toolsDir -File -Filter '*.exe')) {
-        $toolGuid = Get-StableGuid ('tools/' + $tool.Name)
-        $toolComponents.Add(("        <Component Id=`"cmptool{0:D2}`" Guid=`"$toolGuid`">" -f $t))
-        $toolComponents.Add(("          <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"cmptool{0:D2}`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />" -f $t))
-        $toolComponents.Add(("          <File Id=`"filtool{0:D2}`" Source=`"$($tool.FullName)`" />" -f $t))
-        $toolComponents.Add('        </Component>')
-        $t++
+# ── Directory elements for the collected folders, nested recursively ─────────
+$dirTree = New-Object System.Collections.Generic.List[string]
+function Add-DirNodes([string]$parent, [int]$indent) {
+    $prefix = $parent + '/'
+    $children = $dirOrder | Where-Object {
+        $_.StartsWith($prefix) -and (($_.Substring($prefix.Length)) -notmatch '/')
     }
+    foreach ($child in ($children | Sort-Object)) {
+        $name = ($child -split '/')[-1]
+        $pad = ' ' * $indent
+        $dirTree.Add("$pad<Directory Id=`"$($dirIds[$child])`" Name=`"$name`">")
+        Add-DirNodes $child ($indent + 2)
+        $dirTree.Add("$pad</Directory>")
+    }
+}
+Add-DirNodes '' 12
+
+# ── RemoveFolder components (ICE64: per-user folders must be removed at uninstall) ──
+$removeComponents = New-Object System.Collections.Generic.List[string]
+$removeRefs = New-Object System.Collections.Generic.List[string]
+$r = 0
+foreach ($dir in ($dirOrder | Sort-Object { ($_ -split '/').Count }, { $_ })) {
+    $id = $dirIds[$dir]
+    $removeComponents.Add("      <Component Id=`"rmdir$r`" Guid=`"$(Get-StableGuid ('folder/' + $dir))`" Directory=`"$id`">")
+    $removeComponents.Add("        <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"rmdir$r`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />")
+    $removeComponents.Add("        <RemoveFolder Id=`"rmf$r`" On=`"uninstall`" />")
+    $removeComponents.Add('      </Component>')
+    $removeRefs.Add("      <ComponentRef Id=`"rmdir$r`" />")
+    $r++
 }
 
 $sb = New-Object System.Text.StringBuilder
@@ -97,7 +142,7 @@ Add '    <Directory Id="TARGETDIR" Name="SourceDir">'
 Add '      <Directory Id="LocalAppDataFolder">'
 Add '        <Directory Id="ProgramsFolder" Name="PICXY">'
 Add '          <Directory Id="INSTALLFOLDER" Name="Android Emulator">'
-Add '            <Directory Id="ToolsFolder" Name="tools" />'
+foreach ($line in $dirTree) { Add $line }
 Add '          </Directory>'
 Add '        </Directory>'
 Add '      </Directory>'
@@ -111,7 +156,7 @@ Add '    <DirectoryRef Id="ApplicationProgramsFolder">'
 Add ("      <Component Id=`"StartMenuShortcut`" Guid=`"$(Get-StableGuid 'shortcut/startmenu')`">")
 Add '        <Shortcut Id="StartMenuShortcut" Name="PICXY Android Emulator"'
 Add '                  Description="Native Windows Android emulator"'
-Add '                  Target="[INSTALLFOLDER]PICXY.Emulator.exe" WorkingDirectory="INSTALLFOLDER" />'
+Add '                  Target="[INSTALLFOLDER]PICXY.exe" WorkingDirectory="INSTALLFOLDER" Icon="PicxyIcon" />'
 Add '        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />'
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />'
 Add '      </Component>'
@@ -120,35 +165,23 @@ Add ''
 Add '    <DirectoryRef Id="DesktopFolder">'
 Add ("      <Component Id=`"DesktopShortcut`" Guid=`"$(Get-StableGuid 'shortcut/desktop')`">")
 Add '        <Shortcut Id="DesktopShortcut" Name="PICXY Android Emulator"'
-Add '                  Target="[INSTALLFOLDER]PICXY.Emulator.exe" WorkingDirectory="INSTALLFOLDER" />'
+Add '                  Target="[INSTALLFOLDER]PICXY.exe" WorkingDirectory="INSTALLFOLDER" Icon="PicxyIcon" />'
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />'
 Add '      </Component>'
 Add '    </DirectoryRef>'
 Add ''
-$installFolderGuid = Get-StableGuid 'folder/install'
-$programsFolderGuid = Get-StableGuid 'folder/programs'
-$toolsFolderGuid = Get-StableGuid 'folder/tools'
-
-Add ''
-Add '    <!-- Per-user folders must be listed for removal on uninstall (ICE64). -->'
 Add '    <DirectoryRef Id="INSTALLFOLDER">'
-Add ('      <Component Id="InstallFolder" Guid="' + $installFolderGuid + '">')
+Add ("      <Component Id=`"InstallFolder`" Guid=`"$(Get-StableGuid 'folder/install')`">")
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="InstallFolder" Type="integer" Value="1" KeyPath="yes" />'
 Add '        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />'
 Add '      </Component>'
+foreach ($line in $removeComponents) { Add $line }
 Add '    </DirectoryRef>'
 Add ''
 Add '    <DirectoryRef Id="ProgramsFolder">'
-Add ('      <Component Id="ProgramsFolder" Guid="' + $programsFolderGuid + '">')
+Add ("      <Component Id=`"ProgramsFolder`" Guid=`"$(Get-StableGuid 'folder/programs')`">")
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="ProgramsFolder" Type="integer" Value="1" KeyPath="yes" />'
 Add '        <RemoveFolder Id="RemoveProgramsFolder" On="uninstall" />'
-Add '      </Component>'
-Add '    </DirectoryRef>'
-Add ''
-Add '    <DirectoryRef Id="ToolsFolder">'
-Add ('      <Component Id="ToolsFolder" Guid="' + $toolsFolderGuid + '">')
-Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="ToolsFolder" Type="integer" Value="1" KeyPath="yes" />'
-Add '        <RemoveFolder Id="RemoveToolsFolder" On="uninstall" />'
 Add '      </Component>'
 Add '    </DirectoryRef>'
 Add ''
@@ -160,9 +193,8 @@ Add '      <ComponentRef Id="StartMenuShortcut" />'
 Add '      <ComponentRef Id="DesktopShortcut" />'
 Add '      <ComponentRef Id="InstallFolder" />'
 Add '      <ComponentRef Id="ProgramsFolder" />'
-Add '      <ComponentRef Id="ToolsFolder" />'
+foreach ($line in $removeRefs) { Add $line }
 Add '      <ComponentGroupRef Id="AppFiles" />'
-if ($toolComponents.Count -gt 0) { Add '      <ComponentGroupRef Id="ToolFiles" />' }
 Add '    </Feature>'
 Add ''
 Add '    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />'
@@ -171,23 +203,13 @@ Add '    <UIRef Id="WixUI_ErrorProgressText" />'
 Add '  </Product>'
 Add ''
 Add '  <Fragment>'
-Add '    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">'
-foreach ($line in $appComponents) { Add $line }
+Add '    <ComponentGroup Id="AppFiles">'
+foreach ($line in $components) { Add $line }
 Add '    </ComponentGroup>'
 Add '  </Fragment>'
-
-if ($toolComponents.Count -gt 0) {
-    Add ''
-    Add '  <Fragment>'
-    Add '    <ComponentGroup Id="ToolFiles" Directory="ToolsFolder">'
-    foreach ($line in $toolComponents) { Add $line }
-    Add '    </ComponentGroup>'
-    Add '  </Fragment>'
-}
-
 Add '</Wix>'
 
 $outPath = Join-Path $root $OutputFile
 New-Item -ItemType Directory -Force -Path (Split-Path $outPath) | Out-Null
 Set-Content -Path $outPath -Value $sb.ToString() -Encoding UTF8
-Write-Host "Generated WiX source: $outPath ($index app files, $($toolComponents.Count / 3) tool files)"
+Write-Host "Generated WiX source: $outPath ($index files, $($dirOrder.Count) folders)"

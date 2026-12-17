@@ -154,12 +154,33 @@ jobs:
         shell: pwsh
         run: ./build/scripts/make-installer.ps1 -Version 0.1.0
 
-      - name: Verify artifacts
+      - name: Verify artifacts and shipped folder layout
         shell: pwsh
         run: |
           Get-ChildItem artifacts -Recurse -Depth 1 | Select-Object FullName, Length
           if (-not (Test-Path 'artifacts/PICXY-Android-Emulator-Setup-x64-v0.1.0.msi')) { throw 'MSI was not produced' }
           if (-not (Test-Path 'artifacts/PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip')) { throw 'Portable zip was not produced' }
+
+          # The shipped folder must stay clean: exactly PICXY.exe, README.txt and app\.
+          $top = Get-ChildItem 'artifacts/app' | Select-Object -ExpandProperty Name | Sort-Object
+          Write-Host ("artifacts/app top level: " + ($top -join ', '))
+          $expected = @('app', 'PICXY.exe', 'README.txt') | Sort-Object
+          if (($top -join '|') -ne ($expected -join '|')) { throw "Unexpected top level in artifacts/app: $($top -join ', ')" }
+          if (-not (Test-Path 'artifacts/app/app/PICXY.Emulator.exe')) { throw 'Desktop executable missing from artifacts/app/app' }
+
+          # The launcher must be a real PE executable that resolves its own path.
+          $launcher = Get-Item 'artifacts/app/PICXY.exe'
+          Write-Host ("Launcher: {0} bytes" -f $launcher.Length)
+          if ($launcher.Length -lt 4096) { throw 'PICXY.exe launcher looks broken (too small)' }
+
+          # Unpack the portable zip and confirm the single-folder, three-item layout.
+          $zip = 'artifacts/PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          $roots = $archive.Entries | ForEach-Object { ($_.FullName -split '/')[0] } | Sort-Object -Unique
+          $archive.Dispose()
+          Write-Host ("Portable zip top level: " + ($roots -join ', '))
+          if (($roots -join '|') -ne 'PICXY') { throw "Portable zip must contain exactly one top-level folder named PICXY (got: $($roots -join ', '))" }
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

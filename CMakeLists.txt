@@ -23,4 +23,9 @@ enable_testing()
 
 add_subdirectory(src/Native/PICXY.IPC)
 
+# The tiny Win32 launcher (PICXY.exe) is Windows-only: it starts the WinUI 3 desktop app.
+if(WIN32)
+    add_subdirectory(src/Native/PICXY.Launcher)
+endif()
+
 message(STATUS "PICXY native build configured (${CMAKE_SYSTEM_NAME}, ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION})")

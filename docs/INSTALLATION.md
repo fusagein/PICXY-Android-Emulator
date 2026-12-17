@@ -25,20 +25,18 @@ Windows security features.
 ## Or use the portable build
 
 1. Download `PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip`.
-2. Extract anywhere (e.g. `D:\PICXY`).
-3. Run `PICXY.Emulator.exe`.
+2. Extract anywhere (e.g. `D:\`). You get one folder, `PICXY\`, holding exactly:
+   `PICXY.exe`, `README.txt` and the `app\` folder.
+3. Double-click **`PICXY.exe`**.
 
-## First run — install the Android engine
+## First run — automatic
 
-PICXY does not bundle Android binaries or system images (they are ~450 MB and ~1.6 GB
-respectively, and system images are licensed by Google). The app downloads them for you:
+Nothing to install by hand. The first time you open PICXY it downloads the official Android
+Emulator, ADB platform-tools and the Android 14 (Google APIs, x86_64) system image (~2 GB,
+one time) and shows the progress on the Dashboard banner. When the banner says
+**Ready**, create a device and press **Start**.
 
-1. Open **Diagnostics** in the left sidebar.
-2. Click **Install emulator engine** — downloads the official Android Emulator from
-   `dl.google.com` and verifies its SHA-1 against Google's repository manifest.
-3. Click **Install ADB platform-tools** — installs `adb.exe`.
-4. Under **Android system images**, install at least one image (Android 14 recommended).
-5. Click **Re-detect** and confirm **Hardware virtualization (WHPX): Available**.
+You can still install extra system images or re-run any download from **Diagnostics**.
 
 Everything lands under `%LOCALAPPDATA%\PICXY\Emulator\engine` (the app shows the exact
 path). You can open that folder from the Diagnostics page.

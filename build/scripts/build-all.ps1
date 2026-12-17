@@ -68,6 +68,11 @@ $telemetry = Join-Path $nativeBuild "$Configuration/picxy-telemetry.exe"
 if (-not (Test-Path $telemetry)) { $telemetry = Join-Path $nativeBuild 'picxy-telemetry.exe' }
 if (Test-Path $telemetry) { Copy-Item $telemetry $bin -Force }
 
+# The Win32 launcher (PICXY.exe) — the single click target of the portable folder and MSI.
+$launcherBuilt = Join-Path $nativeBuild "PICXY.exe"
+if (-not (Test-Path $launcherBuilt)) { $launcherBuilt = Join-Path $nativeBuild "$Configuration/PICXY.exe" }
+if (Test-Path $launcherBuilt) { Copy-Item $launcherBuilt $bin -Force }
+
 if (-not $SkipTests) {
     ctest --test-dir $nativeBuild -C $Configuration --output-on-failure
     if ($LASTEXITCODE -ne 0) { throw "native tests failed" }
@@ -81,27 +86,76 @@ if (-not $SkipTests) {
 }
 
 Write-Step "4/5 Publishing the WinUI 3 desktop application"
+# The shipped layout is deliberately tiny and self-explanatory:
+#
+#   PICXY.exe          <- single click target (native launcher, starts app\PICXY.Emulator.exe)
+#   README.txt         <- 10-line quick start
+#   app\               <- the self-contained application (~520 files: runtime + WinUI + PICXY DLLs)
+#
+# Everything the application needs at runtime sits in app\, so the top level of the portable
+# folder and of %LOCALAPPDATA%\PICXY\Android Emulator stays clean.
 $appOut = Join-Path $artifacts 'app'
+$appInner = Join-Path $appOut 'app'
 if (Test-Path $appOut) { Remove-Item $appOut -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $appInner | Out-Null
 dotnet publish src/Desktop/PICXY.App/PICXY.App.csproj `
     -c $Configuration -r $Runtime --self-contained true `
     -p:WindowsAppSDKSelfContained=true -p:PublishReadyToRun=false `
     -p:DebugType=none -p:DebugSymbols=false `
-    -o $appOut
+    -o $appInner
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
-# Ship the native companion tools inside tools\ so they can be launched from Diagnostics.
-New-Item -ItemType Directory -Force -Path (Join-Path $appOut 'tools') | Out-Null
-Copy-Item "$bin/*.exe" (Join-Path $appOut 'tools') -Force -ErrorAction SilentlyContinue
+# Ship the native companion tools inside app\tools\ so they can be launched from Diagnostics.
+New-Item -ItemType Directory -Force -Path (Join-Path $appInner 'tools') | Out-Null
+# Case-sensitive match: on Windows -Filter is case-insensitive and would also pick up PICXY.exe.
+Get-ChildItem $bin -Filter '*.exe' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -clike 'picxy-*' } |
+    Copy-Item -Destination (Join-Path $appInner 'tools') -Force
 
-# Drop development leftovers that only add noise to the portable folder.
-Get-ChildItem $appOut -File -Include '*.pdb', '*.xml', '*.lib', '*.exp', '*.iobj', '*.ipdb' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+# Drop development leftovers that only add noise to the application folder.
+# -Include only filters when the path contains a wildcard, so enumerate recursively and
+# match on the extension: sub-folders (app\tools, app\en-us) must be cleaned too.
+Get-ChildItem $appInner -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -in '.pdb', '.xml', '.lib', '.exp', '.iobj', '.ipdb' } |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+
+# The native launcher becomes the single click target at the top of the folder.
+$launcher = Join-Path $bin 'PICXY.exe'
+if (Test-Path $launcher) {
+    Copy-Item $launcher (Join-Path $appOut 'PICXY.exe') -Force
+} else {
+    Write-Warning "Launcher PICXY.exe was not built (native step) — the app can still be started from app\PICXY.Emulator.exe."
+}
+
+# Short, friendly README so the folder explains itself.
+$quickStart = @(
+    'PICXY Android Emulator',
+    '=======================',
+    '',
+    'START HERE',
+    '  Double-click  PICXY.exe',
+    '',
+    'The first launch downloads the official Android Emulator, ADB and the',
+    'Android 14 system image (~2 GB, one time) with a progress bar in the app.',
+    'After that, creating and starting a virtual device needs one click.',
+    '',
+    'FOLDER LAYOUT',
+    '  PICXY.exe   - start PICXY (this is the only file you need to click)',
+    '  app\        - the application itself (runtime + DLLs) - do not move files out of it',
+    '',
+    'Devices, downloaded images and logs live in:',
+    '  %LOCALAPPDATA%\PICXY\Emulator',
+    '',
+    'No installer and no administrator rights are required.'
+)
+Set-Content -Path (Join-Path $appOut 'README.txt') -Value $quickStart -Encoding ASCII
+
 Write-Host ("Portable output: " + (Get-ChildItem $appOut -Recurse -File | Measure-Object).Count + " files, " + [math]::Round(((Get-ChildItem $appOut -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1) + " MB")
 
 # ── 5. Summary ────────────────────────────────────────────────────────────────
 Write-Step "5/5 Build complete"
-Get-ChildItem $appOut -Filter 'PICXY.Emulator.exe' | ForEach-Object {
-    Write-Host "Desktop app : $($_.FullName)"
+Get-ChildItem $appOut -Filter 'PICXY.exe' | ForEach-Object {
+    Write-Host "Launcher    : $($_.FullName)"
 }
 Get-ChildItem $bin -Filter '*.exe' -ErrorAction SilentlyContinue | ForEach-Object {
     Write-Host "Native tool : $($_.Name)"
