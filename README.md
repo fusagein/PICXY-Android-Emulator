@@ -76,27 +76,35 @@ PICXY-Android-Emulator/
      ```
      PICXY\
      ├── PICXY.exe      👈 double-click this — the only file you need
-     ├── README.txt     quick start, 15 lines
-     └── app\           the application itself (do not move files out of it)
+     ├── README.txt     quick start, 12 lines
+     └── app\           the application: runtime + DLLs + engine\ (Android 14, ADB, emulator)
      ```
-3. Double-click **`PICXY.exe`**. That is the whole install procedure.
+3. Double-click **`PICXY.exe`**. That is the whole install procedure — and it works with no
+   network connection, because the Android engine is already inside.
 
-### 🪄 First launch is automatic
+### 📦 Fully offline — nothing to download
 
-Nothing to configure. PICXY provisions its own engine on the first run and shows the progress right in
-the app: the official **Android Emulator**, **ADB platform-tools** and the **Android 14 (Google APIs,
-x86_64)** system image (~2 GB, downloaded once, SHA-1 verified against Google's manifest) land in
-`%LOCALAPPDATA%\PICXY\Emulator`. When the banner says **Ready**, create a device and press **Start**.
+The Android engine **ships inside the download**: the official Android Emulator (x86_64), ADB
+platform-tools and the **Android 14 (Google APIs, x86_64) system image** are already in
+`app\engine\`. No internet connection is needed at any point.
+
+On first launch PICXY unpacks the 4 GB system image from its compressed form (`system.img.zst`,
+~1.2 GB) into `%LOCALAPPDATA%\PICXY\Emulator\engine` — about a minute, once — and hard-links
+the emulator binaries rather than copying them, so it costs almost no extra disk. When the
+Dashboard banner says **Ready**, create a device and press **Start**.
+
+| Item | Size |
+| :--- | :--- |
+| Portable zip (`PICXY\`, 647 files) | **1.62 GB** |
+| MSI installer (per-user, no admin) | **1.60 GB** |
+| On disk after extraction | ~2.03 GB app folder + ~4 GB unpacked image |
+
+Because the image is stored zstd-compressed inside the product, the download stays under
+GitHub's 2 GB release-asset limit while still being complete and self-contained.
 
 If a launch ever fails, PICXY does not exit quietly: the `PICXY.exe` launcher watches the app for
 6 seconds, and if it dies it shows a message box with the exact exit code and writes the details to
 `%LOCALAPPDATA%\PICXY\Emulator\logs\startup-crash.log`.
-
-> 💡 **Why ~90 MB and not 700 MB like an offline LDPlayer package?** Because PICXY ships the
-> application only and fetches the official Google Android Emulator, ADB and the Android 14 system
-> image (~2 GB, one time, SHA-1 verified) on first launch — those binaries are licensed by Google
-> and are updated often. A fully offline bundle (app + engine + image ≈ 2.2 GB) is a separate,
-> larger deliverable and is on the roadmap.
 
 ## 🧱 Build From Source
 
@@ -138,7 +146,8 @@ light.exe build/wix/PICXY.wixobj -o PICXY-Android-Emulator-Setup-x64.msi
 | Rust tools (`picxy-system`, `picxy-monitor`, `picxy-security`) | ✅ build + tests green |
 | C++ `PICXY.IPC` (`picxy-telemetry`) | ✅ build + tests green |
 | WinUI 3 app (9 pages, XAML + C#) | ✅ C# compiled; XAML compiled in the Windows CI job |
-| MSI installer + portable zip | ✅ built and published by the `windows` CI job (527-file portable, one `PICXY\` folder) |
+| MSI installer + portable zip | ✅ built and published by the `windows` CI job — 1.62 GB portable, **offline engine included** |
+| Offline Android engine | ✅ Android Emulator + ADB + Android 14 system image bundled in `app\engine\` |
 | Real Android boot | ✅ implemented through the official Android Emulator + WHPX engine |
 
 Not yet done in v0.1: on-screen key-mapping overlay, GPU-utilisation/temperature display,

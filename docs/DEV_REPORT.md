@@ -115,6 +115,58 @@ process exits before it is visible.
 * Portable zip now extracts to a single `PICXY-<version>/` folder with a `README.txt`; PDB/XML
   files are stripped from the publish output (`DebugType=none`) to keep the folder clean.
 
+## 4e. Offline engine — the product is complete out of the box
+
+The user asked for the emulator engine to be installed in the product so that nothing is ever
+downloaded. That is now the case.
+
+### What ships inside
+
+```
+app\engine\
+├── emulator\                                    ~697 MB  official Android Emulator 36.3.x (x86_64)
+│   └── qemu\windows-x86_64\qemu-system-x86_64.exe      (aarch64 / armel / i386 and include\, lib\,
+│                                                   resources\macros, resources\skins — trimmed, ~370 MB saved)
+├── tools\platform-tools\                        ~19 MB   adb.exe, fastboot.exe, ...
+├── tools\zstd.exe                               ~1.5 MB  inflates the compressed system image
+├── system-images\android-34\google_apis\x86_64\
+│   ├── kernel-ranchu, ramdisk.img, vendor.img, userdata.img, encryptionkey.img,
+│   │   build.prop, source.properties, advancedFeatures.ini, data\**
+│   └── system.img.zst                           1.18 GB  the 4 GB system image, zstd -19
+└── offline-bundle.json                          versions + SHA-1 of every Google archive used
+```
+
+Total: **2 028 MB** in the app folder (289 files), shipped as
+`PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip` = **1 618 MB** and
+`PICXY-Android-Emulator-Setup-x64-v0.1.0.msi` = **1 605 MB** (release `v0.1.0-alpha.30`).
+
+### How it works at runtime
+
+* `OfflineBundle` (new, `PICXY.EmulatorManager`) finds `app\engine\` next to the executable.
+* `FirstRunProvisioner` now tries the **bundle first**: emulator + ADB are hard-linked (no extra
+  disk, instant), the small image files are copied, and `system.img.zst` is inflated once with
+  the bundled `zstd.exe` into `%LOCALAPPDATA%\PICXY\Emulator\engine\system-images\...`.
+  Progress is shown on the Dashboard banner (`Unpacking the Android system image… 63%`).
+* Only if no bundle is present does it fall back to downloading from Google — so a slim build
+  still works, but the shipped build never needs the network.
+* 54 unit tests (4 new) pass; the CI verifies that every required engine file is inside the
+  published app and inside the zip.
+
+### Bug found and fixed on the way
+
+`SdkRepository.ResolveSystemImageAsync` built the download URL as
+`https://dl.google.com/android/repository/` + `x86_64-34_r14.zip`, but the entries in
+`sys-img/google_apis/sys-img2-3.xml` are relative to **`sys-img/google_apis/`** — the runtime
+download therefore 404'd. Both the C# installer and `fetch-offline-engine.ps1` now use the correct
+base URL.
+
+### Why the zip is 1.6 GB and not 2.9 GB
+
+`system.img` is a 4.1 GB ext4 filesystem that is mostly empty space; `zstd -19` reduces it to
+1.18 GB. The emulator binaries are deflated by the zip as usual (697 MB → ~390 MB). Keeping it
+compressed also keeps the release asset under GitHub's 2 GB limit. It is inflated to the full
+4 GB on first launch.
+
 ## 4d. The real cause of the silent exit — missing resource index (fixed)
 
 After §4b the exe still did nothing on a user's machine. The actual root cause was found by
