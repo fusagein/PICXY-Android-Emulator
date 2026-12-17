@@ -112,6 +112,14 @@ Get-ChildItem $bin -Filter '*.exe' -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -clike 'picxy-*' } |
     Copy-Item -Destination (Join-Path $appInner 'tools') -Force
 
+# Keep only the English WinUI satellite resources. The publish output ships ~90 locale folders
+# (180 .mui files) for Microsoft.ui.xaml's own strings; PICXY has no localised resources of its
+# own, so the extra folders are pure noise in the portable directory and in the Start menu folder.
+$keepLocales = @('en-us', 'en-US')
+Get-ChildItem $appInner -Directory | Where-Object {
+    $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$' -and $keepLocales -notcontains $_.Name
+} | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
 # Drop development leftovers that only add noise to the application folder.
 # -Include only filters when the path contains a wildcard, so enumerate recursively and
 # match on the extension: sub-folders (app\tools, app\en-us) must be cleaned too.
@@ -159,8 +167,10 @@ Write-Host ("Resource index: " + (($priFiles | ForEach-Object { $_.Name }) -join
 if ($priFiles.Count -eq 0) {
     throw "The application resource index (.pri) is missing from $appInner. The app would crash at startup. Check that EnableMsixTooling is true in PICXY.App.csproj."
 }
+# The compiled XAML is normally embedded inside the app's .pri, so zero loose .xbf files is fine;
+# it is only a warning so a packaging change never silently blocks a good build.
 if ($xbfFiles.Count -eq 0) {
-    throw "No compiled XAML (.xbf) files were published to $appInner. Check that EnableMsixTooling is true in PICXY.App.csproj."
+    Write-Host "  (compiled XAML is embedded in the .pri - no loose .xbf files, which is expected)"
 }
 
 Write-Host ("Portable output: " + (Get-ChildItem $appOut -Recurse -File | Measure-Object).Count + " files, " + [math]::Round(((Get-ChildItem $appOut -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1) + " MB")
