@@ -24,6 +24,8 @@
                         <StackPanel Grid.Column="0" Spacing="6">
                             <TextBlock Text="Android version" Style="{StaticResource PicxyCaptionText}" />
                             <ComboBox x:Name="VersionBox" Style="{StaticResource PicxyComboBoxStyle}" SelectionChanged="OnVersionChanged" />
+                            <TextBlock x:Name="VersionHint" Text="" Style="{StaticResource PicxyCaptionText}"
+                                       TextWrapping="Wrap" Foreground="{StaticResource PicxyWhiteSoftBrush}" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Spacing="6">
                             <TextBlock Text="Device profile" Style="{StaticResource PicxyCaptionText}" />

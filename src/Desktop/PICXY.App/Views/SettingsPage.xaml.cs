@@ -30,7 +30,11 @@ public sealed partial class SettingsPage : UserControl
         Loaded += (_, _) => BuildCategories();
     }
 
-    public void Attach(AppServices services) => _services = services;
+    public void Attach(AppServices services)
+    {
+        _services = services;
+        if (_categoryButtons.Count > 0) ShowCategory(_active);
+    }
 
     private void BuildCategories()
     {

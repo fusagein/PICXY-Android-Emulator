@@ -26,6 +26,7 @@ public sealed partial class MultiInstancePage : UserControl
         _navigate = navigate;
         services.Instances.InstancesChanged += () => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
         services.Instances.InstanceStateChanged += instance => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
+        _ = RefreshAsync();
     }
 
     public Task RefreshAsync()

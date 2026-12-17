@@ -23,18 +23,33 @@ public sealed partial class GameControlsPage : UserControl
         InitializeComponent();
         Loaded += (_, _) =>
         {
-            if (ResolutionBox.Items.Count == 0)
-            {
-                ResolutionBox.ItemsSource = new[] { "Native (profile)", "1280x720", "1600x900", "1920x1080", "2560x1440" };
-                RefreshBox.ItemsSource = new[] { "60", "90", "120" };
-                FpsBox.ItemsSource = new[] { "30", "60", "90", "120", "Unlimited (240)" };
-                GpuBox.ItemsSource = new[] { "Auto (recommended)", "Host (hardware GPU)", "ANGLE (Direct3D 11)", "SwiftShader (software)" };
-            }
+            // Loaded fires for the child pages before MainWindow.Attach()/WirePages() runs, so the
+            // combo contents must be (re)applied here as well as from Attach().
+            EnsureChoices();
             _ = RefreshAsync();
         };
     }
 
-    public void Attach(AppServices services) => _services = services;
+    public void Attach(AppServices services)
+    {
+        _services = services;
+        EnsureChoices();
+        _ = RefreshAsync();
+    }
+
+    /// <summary>Creates the option lists once. Safe to call repeatedly.</summary>
+    private void EnsureChoices()
+    {
+        if (ResolutionBox.Items.Count > 0) return;
+        ResolutionBox.ItemsSource = new[] { "Native (profile)", "1280x720", "1600x900", "1920x1080", "2560x1440" };
+        RefreshBox.ItemsSource = new[] { "60", "90", "120" };
+        FpsBox.ItemsSource = new[] { "30", "60", "90", "120", "Unlimited (240)" };
+        GpuBox.ItemsSource = new[] { "Auto (recommended)", "Host (hardware GPU)", "ANGLE (Direct3D 11)", "SwiftShader (software)" };
+        ResolutionBox.SelectedIndex = 0;
+        RefreshBox.SelectedIndex = 0;
+        FpsBox.SelectedIndex = 1;
+        GpuBox.SelectedIndex = 0;
+    }
 
     public Task RefreshAsync()
     {

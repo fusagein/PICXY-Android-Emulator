@@ -325,6 +325,37 @@ public class EmulatorArgumentTests
     }
 
     [Fact]
+    public void AvdHome_defaults_to_engine_avd_and_accepts_the_instances_avd_root()
+    {
+        using var defaulted = Manager();
+        Assert.Equal(Path.Combine("/tmp/picxy-args", "engine", "avd"), defaulted.AvdHome);
+
+        var paths = PicxyPaths.Default("/tmp/picxy-args-avdhome");
+        using var custom = new EmulatorProcessManager(paths.EngineRoot, new NullLogger(), paths.AvdRoot);
+        Assert.Equal(paths.AvdRoot, custom.AvdHome);
+    }
+
+    [Fact]
+    public void Avd_ini_written_by_the_writer_lives_in_the_folder_the_emulator_is_pointed_at()
+    {
+        var root = "/tmp/picxy-avd-match";
+        var paths = PicxyPaths.Default(root);
+        paths.EnsureCreated();
+        var writer = new AvdConfigWriter(paths.EngineRoot, paths.AvdRoot, paths.InstancesRoot);
+        using var manager = new EmulatorProcessManager(paths.EngineRoot, new NullLogger(), paths.AvdRoot);
+
+        var instance = new Instance { AndroidVersionId = "android-14" };
+        writer.Write(instance);
+
+        var ini = writer.AvdIniFile(instance);
+        Assert.True(File.Exists(ini));
+        // The emulator resolves "-avd <name>" from ANDROID_AVD_HOME (manager.AvdHome), so the .ini
+        // must sit directly in that folder - this was the bug that stopped every boot.
+        Assert.Equal(manager.AvdHome, Path.GetDirectoryName(ini));
+        Assert.Contains("path=" + writer.AvdDirectory(instance), File.ReadAllText(ini));
+    }
+
+    [Fact]
     public void Arguments_include_avd_memory_cores_port_and_gpu()
     {
         using var manager = Manager();

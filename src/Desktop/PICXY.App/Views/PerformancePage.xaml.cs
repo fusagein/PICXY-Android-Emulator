@@ -26,7 +26,11 @@ public sealed partial class PerformancePage : UserControl
         Unloaded += (_, _) => _timer?.Stop();
     }
 
-    public void Attach(AppServices services) => _services = services;
+    public void Attach(AppServices services)
+    {
+        _services = services;
+        Update();
+    }
 
     public Task RefreshAsync()
     {

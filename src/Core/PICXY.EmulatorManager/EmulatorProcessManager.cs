@@ -30,6 +30,7 @@ public sealed class EmulatorProcessManager : IDisposable
     private readonly ConcurrentDictionary<Guid, RunningProcess> _running = new();
     private readonly IAppLogger _logger;
     private readonly string _sdkRoot;
+    private readonly string _avdHome;
 
     /// <summary>Last 400 log lines emitted by each running instance, keyed by instance id.</summary>
     private readonly ConcurrentDictionary<Guid, LinkedList<string>> _output = new();
@@ -37,11 +38,19 @@ public sealed class EmulatorProcessManager : IDisposable
     public event Action<Guid, string>? OutputReceived;
     public event Action<EmulatorExitInfo>? ProcessExited;
 
-    public EmulatorProcessManager(string sdkRoot, IAppLogger logger)
+    public EmulatorProcessManager(string sdkRoot, IAppLogger logger, string? avdHome = null)
     {
         _sdkRoot = sdkRoot;
         _logger = logger;
+        // The emulator resolves "-avd <name>" from ANDROID_AVD_HOME. AvdConfigWriter writes the
+        // <name>.ini files into PicxyPaths.AvdRoot (instances\avd), so that is the folder the process
+        // must be pointed at — pointing it at <engine>\avd made every start fail with
+        // "avd 'picxy_…' not found".
+        _avdHome = string.IsNullOrWhiteSpace(avdHome) ? Path.Combine(sdkRoot, "avd") : avdHome!;
     }
+
+    /// <summary>Folder the emulator reads AVD definitions from (the same one AvdConfigWriter writes to).</summary>
+    public string AvdHome => _avdHome;
 
     public bool IsRunning(Guid instanceId) => _running.ContainsKey(instanceId);
     public int RunningCount => _running.Count;
@@ -67,6 +76,15 @@ public sealed class EmulatorProcessManager : IDisposable
                 _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader_indirect"
             }
         };
+
+        // System image directory: config.ini already carries image.sysdir.1, but resolving it depends on
+        // ANDROID_SDK_ROOT being picked up correctly. Passing -sysdir removes that dependency entirely.
+        var sysDir = SystemImageDirectory(instance);
+        if (!string.IsNullOrEmpty(sysDir))
+        {
+            args.Add("-sysdir");
+            args.Add(sysDir);
+        }
 
         // RAM and cores are normally read from config.ini; pass them explicitly so the running process
         // matches what the user configured even if config.ini is stale.
@@ -107,6 +125,17 @@ public sealed class EmulatorProcessManager : IDisposable
         return args;
     }
 
+    /// <summary>Absolute folder of the system image for this instance, or null when it is not installed.
+    /// Mirrors <c>EngineInstaller.ExpectedImageDirectory</c>: engine/system-images/&lt;api&gt;/&lt;tag&gt;/&lt;abi&gt;.</summary>
+    private string? SystemImageDirectory(Instance instance)
+    {
+        var version = AndroidCatalog.Find(instance.AndroidVersionId);
+        if (version is null) return null;
+        var relative = version.SystemImagePackage.Split(';', StringSplitOptions.RemoveEmptyEntries).Skip(1);
+        var dir = Path.Combine(new[] { _sdkRoot, "system-images" }.Concat(relative).ToArray());
+        return File.Exists(Path.Combine(dir, "system.img")) ? dir : null;
+    }
+
     public async Task<EmulatorLaunchResult> StartAsync(Instance instance, string emulatorExe, bool forSnapshotLoad = false, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(instance);
@@ -132,8 +161,8 @@ public sealed class EmulatorProcessManager : IDisposable
         // Isolated per-instance environment.
         startInfo.Environment["ANDROID_SDK_ROOT"] = _sdkRoot;
         startInfo.Environment["ANDROID_HOME"] = _sdkRoot;
-        startInfo.Environment["ANDROID_AVD_HOME"] = Path.Combine(_sdkRoot, "avd");
-        startInfo.Environment["ANDROID_USER_HOME"] = Path.Combine(_sdkRoot, "avd");
+        startInfo.Environment["ANDROID_AVD_HOME"] = _avdHome;
+        startInfo.Environment["ANDROID_USER_HOME"] = _avdHome;
 
         try
         {

@@ -31,6 +31,7 @@ public sealed partial class DevicesPage : UserControl
         _createDevice = createDevice;
         _services.Instances.InstanceStateChanged += instance => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
         _services.Instances.InstancesChanged += () => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
+        _ = RefreshAsync();
     }
 
     public async Task RefreshAsync()

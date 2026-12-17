@@ -129,6 +129,9 @@ public sealed partial class MainWindow : Window
                 : (Brush)Application.Current.Resources["PicxyWhiteSoftBrush"];
         }
 
+        // The Create Device page is a persistent control, so it needs an explicit "navigated to" hook.
+        if (key == "create") CreateDeviceView.OnNavigatedTo();
+
         // Refresh on navigation so pages always show current state.
         _ = _currentKey switch
         {

@@ -49,7 +49,7 @@ public sealed class AppServices : IDisposable
         Repository = new SdkRepository(new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
         Engine = new EngineInstaller(Paths, Repository, Logger);
         Avd = new AvdConfigWriter(Paths.EngineRoot, Paths.AvdRoot, Paths.InstancesRoot);
-        Emulators = new EmulatorProcessManager(Paths.EngineRoot, Logger);
+        Emulators = new EmulatorProcessManager(Paths.EngineRoot, Logger, Paths.AvdRoot);
         Adb = new AdbClient(string.IsNullOrWhiteSpace(Settings.CustomAdbPath) ? Engine.AdbExecutable : Settings.CustomAdbPath!);
         Monitor = new PerformanceMonitor(Adb);
         Instances = new InstanceService(this);

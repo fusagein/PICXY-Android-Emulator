@@ -171,7 +171,18 @@ public sealed class InstanceService
             ?? throw new InvalidOperationException($"Unknown Android version '{instance.AndroidVersionId}'.");
 
         if (!_services.Engine.IsSystemImageInstalled(version.SystemImagePackage))
-            throw new InvalidOperationException($"The system image for {version.DisplayName} is not installed yet. Open Diagnostics and install it first.");
+        {
+            var installed = AndroidCatalog.Supported
+                .Where(v => _services.Engine.IsSystemImageInstalled(v.SystemImagePackage))
+                .Select(v => v.DisplayName)
+                .ToList();
+            var available = installed.Count == 0
+                ? "No system image is installed on this PC."
+                : "Installed here: " + string.Join(", ", installed) + ".";
+            throw new InvalidOperationException(
+                $"'{instance.Name}' is configured for {version.DisplayName}, but that system image is not installed. {available} " +
+                $"Press 'Configure' and pick an installed version, or install {version.DisplayName} from Diagnostics (~1.6 GB).");
+        }
 
         var errors = instance.Validate();
         if (errors.Count > 0) throw new InvalidDataException(string.Join(" ", errors));
@@ -215,7 +226,7 @@ public sealed class InstanceService
             {
                 if (!_services.Emulators.IsRunning(instance.Id))
                 {
-                    MarkCrashed(instance, "The emulator process exited before Android finished booting.");
+                    MarkCrashed(instance, "The emulator process exited before Android finished booting." + EmulatorOutputHint(instance));
                     return;
                 }
                 var connect = await _services.Adb.ConnectAsync(serial).ConfigureAwait(false);
@@ -229,7 +240,7 @@ public sealed class InstanceService
             var booted = await _services.Adb.WaitForBootAsync(serial, TimeSpan.FromMinutes(5), new Progress<string>(p => BootProgress?.Invoke($"Instance '{instance.Name}': {p}"))).ConfigureAwait(false);
             if (!booted)
             {
-                MarkCrashed(instance, "Android did not finish booting within 5 minutes.");
+                MarkCrashed(instance, "Android did not finish booting within 5 minutes." + EmulatorOutputHint(instance));
                 return;
             }
 
@@ -248,6 +259,15 @@ public sealed class InstanceService
         {
             _services.Logger.Error("Instances", $"Boot wait failed for '{instance.Name}'", ex);
         }
+    }
+
+    /// <summary>Last meaningful emulator log line, appended to boot failures so the UI explains what the
+    /// emulator actually said instead of only "it failed".</summary>
+    private string EmulatorOutputHint(Instance instance)
+    {
+        var tail = _services.Emulators.GetOutputTail(instance.Id);
+        var line = tail.LastOrDefault(l => !string.IsNullOrWhiteSpace(l) && l.Length > 8);
+        return string.IsNullOrWhiteSpace(line) ? string.Empty : $" Emulator said: {line.Trim()}";
     }
 
     /// <summary>Called by the shell when the emulator process exits on its own (crash or ADB emu kill).</summary>
@@ -302,6 +322,16 @@ public sealed class InstanceService
         // Preferred: ask Android to shut down cleanly through the emulator console so that a
         // quick-boot snapshot is saved. Falls back to terminating the process tree.
         try { await _services.Adb.EmuKillAsync(serial).ConfigureAwait(false); } catch { /* adb may be unavailable */ }
+        if (instance.ColdBootOnExit)
+        {
+            // Cold boot on exit: drop the snapshots so the next Start is a clean boot.
+            try
+            {
+                var snapshots = Path.Combine(_services.Avd.AvdDirectory(instance), "snapshots");
+                if (Directory.Exists(snapshots)) Directory.Delete(snapshots, recursive: true);
+            }
+            catch (Exception ex) { _services.Logger.Warn("Instances", $"Snapshot cleanup failed: {ex.Message}"); }
+        }
 
         var exited = await WaitForProcessExitAsync(instance.Id, TimeSpan.FromSeconds(45)).ConfigureAwait(false);
         if (!exited)

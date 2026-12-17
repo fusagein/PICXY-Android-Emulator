@@ -21,7 +21,11 @@ public sealed partial class DiagnosticsPage : UserControl
         Loaded += (_, _) => _ = RefreshAsync();
     }
 
-    public void Attach(AppServices services) => _services = services;
+    public void Attach(AppServices services)
+    {
+        _services = services;
+        _ = RefreshAsync();
+    }
 
     public async Task RefreshAsync()
     {

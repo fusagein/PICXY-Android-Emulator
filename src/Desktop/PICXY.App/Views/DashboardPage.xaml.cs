@@ -37,6 +37,8 @@ public sealed partial class DashboardPage : UserControl
         _navigate = navigate;
         _createDevice = createDevice;
         _services.Logger.LineWritten += OnLogLine;
+        // Loaded already fired (and returned early) before the services were wired, so refresh now.
+        _ = RefreshAsync();
     }
 
     private readonly Queue<string> _activity = new();

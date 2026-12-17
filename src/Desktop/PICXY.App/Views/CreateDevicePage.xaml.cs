@@ -13,27 +13,39 @@ public sealed partial class CreateDevicePage : UserControl
     private Action<string>? _navigate;
     private Instance? _editing;
     private bool _initialising;
+    private bool _initialised;
 
     public CreateDevicePage()
     {
         InitializeComponent();
-        Loaded += (_, _) => Initialise();
+        Loaded += (_, _) =>
+        {
+            // WinUI raises Loaded for a page while its parent window is still being set up, i.e. BEFORE
+            // MainWindow.WirePages() calls Attach(). Populating the form only from Loaded therefore left
+            // every ComboBox empty when the app first opened. EnsureInitialised() is idempotent and is
+            // called from both Attach() and Loaded, so whichever happens first wins.
+            EnsureInitialised();
+            ApplyPendingEditing();
+        };
     }
 
     public void Attach(AppServices services, Action<string> navigate)
     {
         _services = services;
         _navigate = navigate;
+        EnsureInitialised();
+        ApplyPendingEditing();
     }
 
-    private void Initialise()
+    /// <summary>Fills every control once the services are available. Safe to call repeatedly.</summary>
+    private void EnsureInitialised()
     {
-        if (_services is null || _initialising || VersionBox.Items.Count > 0) return;
+        if (_services is null || _initialising || _initialised) return;
         _initialising = true;
         try
         {
-            VersionBox.ItemsSource = AndroidCatalog.Supported.Select(v => v.DisplayName).ToList();
-            VersionBox.SelectedIndex = 1; // Android 14
+            VersionBox.ItemsSource = BuildVersionItems();
+            VersionBox.SelectedIndex = DefaultVersionIndex();
 
             ProfileBox.ItemsSource = DeviceProfileCatalog.Profiles.Select(p => p.Name).ToList();
             ProfileBox.SelectedIndex = 0;
@@ -57,19 +69,58 @@ public sealed partial class CreateDevicePage : UserControl
             HeadlessSwitch.IsOn = false;
 
             ApplyProfileSelection();
-            if (DevicePreselection.Editing is { } editing)
-            {
-                LoadInstance(editing);
-                DevicePreselection.Editing = null;
-            }
-            else
-            {
-                NameBox.Text = _services.Instances.NextAvailableName();
-                FormTitle.Text = "New device";
-                SaveButton.Content = "Create device";
-            }
+            NameBox.Text = _services.Instances.NextAvailableName();
+            FormTitle.Text = "New device";
+            SaveButton.Content = "Create device";
+            _initialised = true;
         }
         finally { _initialising = false; }
+    }
+
+    /// <summary>Applies a device queued by the 'Configure' button on My Devices (may arrive before or after Loaded).</summary>
+    private void ApplyPendingEditing()
+    {
+        if (_services is null || _initialising || !_initialised) return;
+        if (DevicePreselection.Editing is not { } editing) return;
+        DevicePreselection.Editing = null;
+        LoadInstance(editing);
+    }
+
+    /// <summary>
+    /// Called by the shell every time this page becomes visible. The page lives in the window for the
+    /// whole session, so its Loaded event only ever fires once — without this hook the form stayed
+    /// blank and 'Configure' never loaded the device it was given.
+    /// </summary>
+    public void OnNavigatedTo()
+    {
+        EnsureInitialised();
+        if (!_initialised) return;
+        if (DevicePreselection.Editing is not null)
+        {
+            ApplyPendingEditing();
+            return;
+        }
+        // Coming back with nothing queued: start from a clean, fully populated "New device" form.
+        if (_editing is null) ResetForm();
+    }
+
+    /// <summary>Version captions include whether the system image is already on disk, so nobody picks a
+    /// release that would need a 1.6 GB download by accident.</summary>
+    private List<string> BuildVersionItems()
+    {
+        var items = new List<string>();
+        foreach (var version in AndroidCatalog.Supported)
+        {
+            var installed = _services!.Engine.IsSystemImageInstalled(version.SystemImagePackage);
+            items.Add(installed ? $"{version.DisplayName}  ✓ installed" : $"{version.DisplayName}  (download required)");
+        }
+        return items;
+    }
+
+    private static int DefaultVersionIndex()
+    {
+        var index = AndroidCatalog.Supported.ToList().FindIndex(v => v.Id == "android-14");
+        return index >= 0 ? index : 0;
     }
 
     private void LoadInstance(Instance instance)
@@ -86,6 +137,7 @@ public sealed partial class CreateDevicePage : UserControl
         if (profileIndex >= 0) ProfileBox.SelectedIndex = profileIndex;
 
         SelectString(CoresBox, instance.CpuCores.ToString(CultureInfo.InvariantCulture));
+        UpdateVersionHint();
         SelectString(RamBox, instance.RamMegabytes.ToString(CultureInfo.InvariantCulture));
         SelectString(StorageBox, instance.InternalStorageMegabytes.ToString(CultureInfo.InvariantCulture));
         SelectString(RefreshBox, instance.RefreshRate.ToString(CultureInfo.InvariantCulture));
@@ -120,9 +172,25 @@ public sealed partial class CreateDevicePage : UserControl
     private void OnVersionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initialising) return;
-        var selected = VersionBox.SelectedIndex >= 0 ? AndroidCatalog.Supported[VersionBox.SelectedIndex] : null;
+        UpdateVersionHint();
+    }
+
+    private void UpdateVersionHint()
+    {
+        var selected = SelectedVersion();
         if (selected is null) return;
         RamLabel.Text = $"RAM (MB) — {selected.DisplayName}";
+        if (VersionHint is null) return;
+        var installed = _services?.Engine.IsSystemImageInstalled(selected.SystemImagePackage) ?? false;
+        VersionHint.Text = installed
+            ? $"{selected.DisplayName} system image is installed locally — ready to boot offline."
+            : $"{selected.DisplayName} system image is not installed. Use Android 14 (bundled with PICXY) or install this image from Diagnostics (~1.6 GB).";
+    }
+
+    private AndroidVersion? SelectedVersion()
+    {
+        var index = VersionBox.SelectedIndex;
+        return index >= 0 && index < AndroidCatalog.Supported.Count ? AndroidCatalog.Supported[index] : null;
     }
 
     private void OnProfileChanged(object sender, SelectionChangedEventArgs e)
@@ -142,8 +210,8 @@ public sealed partial class CreateDevicePage : UserControl
 
     private Instance BuildInstance()
     {
-        var version = AndroidCatalog.Supported[Math.Max(0, VersionBox.SelectedIndex)];
-        var profile = DeviceProfileCatalog.Profiles[Math.Max(0, ProfileBox.SelectedIndex)];
+        var version = SelectedVersion() ?? AndroidCatalog.Supported[DefaultVersionIndex()];
+        var profile = DeviceProfileCatalog.Profiles[Math.Clamp(ProfileBox.SelectedIndex, 0, DeviceProfileCatalog.Profiles.Count - 1)];
 
         var (width, height) = ParseResolution(ResolutionBox.Text, profile.Width, profile.Height);
         var dpi = int.TryParse(DpiBox.Text, out var parsedDpi) ? parsedDpi : profile.Dpi;
@@ -258,7 +326,7 @@ public sealed partial class CreateDevicePage : UserControl
         _initialising = true;
         try
         {
-            VersionBox.SelectedIndex = 1;
+            VersionBox.SelectedIndex = DefaultVersionIndex();
             ProfileBox.SelectedIndex = 0;
             CoresBox.SelectedIndex = 3;
             RamBox.SelectedIndex = 4;
@@ -273,6 +341,7 @@ public sealed partial class CreateDevicePage : UserControl
             FpsBox.Value = 60;
             NameBox.Text = _services?.Instances.NextAvailableName() ?? "PICXY Device";
             ApplyProfileSelection();
+            UpdateVersionHint();
             ShowValidation([]);
             _editing = null;
             FormTitle.Text = "New device";

@@ -28,6 +28,7 @@ public sealed partial class AppManagerPage : UserControl
         _services = services;
         services.Instances.InstancesChanged += () => DispatcherQueue.TryEnqueue(async () => await RefreshAsync());
         services.Instances.InstanceStateChanged += instance => DispatcherQueue.TryEnqueue(async () => await RefreshAsync());
+        _ = RefreshAsync();
     }
 
     public async Task RefreshAsync()
