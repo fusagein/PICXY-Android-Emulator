@@ -118,11 +118,29 @@ jobs:
         with:
           workspaces: src/Rust
 
-      - name: Install WiX Toolset 3.14
+      - name: Locate or install WiX Toolset 3.14
         shell: pwsh
         run: |
-          choco install wixtoolset --version=3.14.1 -y --no-progress
-          echo "$env:ProgramFiles(x86)\WiX Toolset v3.14\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin",
+            "$env:ProgramFiles\WiX Toolset v3.14\bin",
+            "${env:ProgramFiles(x86)}\WiX Toolset v3.11\bin"
+          )
+          $wix = $candidates | Where-Object { Test-Path (Join-Path $_ 'candle.exe') } | Select-Object -First 1
+          if (-not $wix) {
+            Write-Host 'WiX not preinstalled — installing with Chocolatey'
+            choco install wixtoolset -y --no-progress --force
+            $wix = $candidates | Where-Object { Test-Path (Join-Path $_ 'candle.exe') } | Select-Object -First 1
+          }
+          if (-not $wix -and (Test-Path 'C:\Program Files (x86)')) {
+            $found = Get-ChildItem "${env:ProgramFiles(x86)}" -Directory -Filter 'WiX Toolset*' -ErrorAction SilentlyContinue |
+                     ForEach-Object { Join-Path $_.FullName 'bin' } |
+                     Where-Object { Test-Path (Join-Path $_ 'candle.exe') } | Select-Object -First 1
+            $wix = $found
+          }
+          if (-not $wix) { throw 'WiX Toolset (candle.exe) could not be located.' }
+          Write-Host "Using WiX from: $wix"
+          $wix | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build everything (Rust + C++ + .NET + WinUI 3)
         shell: pwsh
