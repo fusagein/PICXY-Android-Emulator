@@ -97,7 +97,18 @@ Dashboard banner says **Ready**, create a device and press **Start**.
 | :--- | :--- |
 | Portable zip (`PICXY\`, 647 files) | **1.62 GB** |
 | MSI installer (per-user, no admin) | **1.60 GB** |
+| **Update zip** — app only, no engine | **93 MB** (358 files) |
 | On disk after extraction | ~2.03 GB app folder + ~4 GB unpacked image |
+
+### ⚡ Updating an existing install (93 MB, not 1.6 GB)
+
+Every release also ships **`PICXY-Android-Emulator-update-win-x64-v0.1.0.zip`**: the same
+`PICXY\` layout with the launcher and every application file, but **without `app\engine\`**
+(which never changes between builds and is 2 GB).
+
+1. Close PICXY.
+2. Extract the update zip over your existing `PICXY\` folder → *Replace the files in the destination*.
+3. Start `PICXY.exe`. Devices, settings and the bundled Android engine are untouched.
 
 Because the image is stored zstd-compressed inside the product, the download stays under
 GitHub's 2 GB release-asset limit while still being complete and self-contained.
@@ -147,6 +158,7 @@ light.exe build/wix/PICXY.wixobj -o PICXY-Android-Emulator-Setup-x64.msi
 | C++ `PICXY.IPC` (`picxy-telemetry`) | ✅ build + tests green |
 | WinUI 3 app (9 pages, XAML + C#) | ✅ C# compiled; XAML compiled in the Windows CI job |
 | MSI installer + portable zip | ✅ built and published by the `windows` CI job — 1.62 GB portable, **offline engine included** |
+| Update-only zip | ✅ published with every release — 93 MB, app files only, no engine |
 | Offline Android engine | ✅ Android Emulator + ADB + Android 14 system image bundled in `app\engine\` |
 | Real Android boot | ✅ implemented through the official Android Emulator + WHPX engine |
 

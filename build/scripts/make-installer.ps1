@@ -53,6 +53,25 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ("Portable archive: {0} ({1:N0} MB, single top-level folder: PICXY\)" -f $zip, ((Get-Item $zip).Length / 1MB))
 
+# ── Update-only archive ───────────────────────────────────────────────────────
+# A small companion to the portable zip that carries ONLY the application (no app\engine\, which
+# is ~2 GB and unchanged between builds). Dropping it over an existing PICXY folder updates the
+# launcher and every app file in seconds and leaves the bundled Android engine untouched.
+$updateStaging = Join-Path $outDir 'update-staging'
+if (Test-Path $updateStaging) { Remove-Item $updateStaging -Recurse -Force }
+$updateRoot = Join-Path $updateStaging 'PICXY'
+New-Item -ItemType Directory -Force -Path $updateRoot | Out-Null
+Copy-Item -Path (Join-Path $appDir '*') -Destination $updateRoot -Recurse -Force
+$engineInUpdate = Join-Path $updateRoot 'app/engine'
+if (Test-Path $engineInUpdate) { Remove-Item $engineInUpdate -Recurse -Force }
+
+$updateZip = Join-Path $outDir "PICXY-Android-Emulator-update-win-x64-v$Version.zip"
+if (Test-Path $updateZip) { Remove-Item $updateZip -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($updateStaging, $updateZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+Remove-Item $updateStaging -Recurse -Force -ErrorAction SilentlyContinue
+Write-Host ("Update archive: {0} ({1:N0} MB, app files only, no engine)" -f $updateZip, ((Get-Item $updateZip).Length / 1MB))
+
 if ($PortableOnly) { exit 0 }
 
 # ── MSI ───────────────────────────────────────────────────────────────────────

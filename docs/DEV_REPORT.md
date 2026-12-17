@@ -167,6 +167,47 @@ base URL.
 compressed also keeps the release asset under GitHub's 2 GB limit. It is inflated to the full
 4 GB on first launch.
 
+## 4f. Update-only archive in every release
+
+`make-installer.ps1` now also emits `PICXY-Android-Emulator-update-win-x64-v<ver>.zip`
+(358 files, 93 MB): the same single `PICXY\` folder with `PICXY.exe`, `README.txt` and the whole
+`app\` tree **minus `app\engine\`**. The CI verifies this archive is present, has the right
+top-level folder, contains the application binaries and launcher, and contains **no**
+`PICXY/app/engine/*` entry; it is uploaded as a build artifact and attached to the GitHub release
+next to the MSI and the portable zip.
+
+It exists because the offline engine made the full download 1.62 GB, which is a lot to re-fetch
+for a UI fix. The engine is static (same Google archives every build, verified by SHA-1), so an
+update only has to replace the launcher and the managed/native application files. Extract, confirm
+the overwrite prompt, start — `%LOCALAPPDATA%\PICXY\Emulator` (devices, settings, unpacked image)
+is never touched.
+
+## 4g. Fixes for the empty Create Device form and the boot failure (alpha.34/35)
+
+* **Combo boxes were empty.** `MainWindow` builds its child pages as ordinary XAML children, so
+  WinUI raised `Loaded` on every page while `Application.OnLaunched` was still constructing the
+  window — i.e. *before* `WirePages()` called `Attach()`. `CreateDevicePage.Initialise()` returned
+  immediately because `_services` was still null, and `Loaded` never fires again. Every page now
+  refreshes from `Attach()` too, and `CreateDevicePage` has a new `OnNavigatedTo()` hook called by
+  `MainWindow.Navigate` so 'Configure' loads the queued device and a 'New device' draft survives a
+  round trip.
+* **Version list could not be changed meaningfully.** `BuildInstance()` fell back to
+  `AndroidCatalog.Supported[Math.Max(0, SelectedIndex)]` → with nothing selected, new devices were
+  silently created as Android 13 (no image installed). The list now annotates each release with
+  `✓ installed` / `(download required)`, a hint line names the situation, and saving a device whose
+  version has no system image is refused with the list of installed versions.
+* **Every Start failed.** `EmulatorProcessManager` set `ANDROID_AVD_HOME = <engine>\avd` while
+  `AvdConfigWriter` writes `<name>.ini` into `PicxyPaths.AvdRoot` (`instances\avd`), so
+  `emulator.exe -avd picxy_<id>` could never resolve the AVD. The AVD home is now a constructor
+  argument wired to `Paths.AvdRoot` (defaulting to the old value), and the resolved image folder is
+  also passed with `-sysdir`. Two unit tests lock both facts down.
+* **Duplicate ADB ports.** `Instance.AdbPort` defaults to 5555 and `CreateAsync` only allocated a
+  free port when it was `<= 0`, so the 2nd device collided with the 1st. A taken port now gets the
+  next free one (5555, 5557, ...).
+* **Diagnostics for real failures.** Boot failures append the last non-empty emulator output line
+  to the error shown on the card; `ColdBootOnExit` deletes snapshots on stop; the
+  "image not installed" message names the versions that *are* installed.
+
 ## 4d. The real cause of the silent exit — missing resource index (fixed)
 
 After §4b the exe still did nothing on a user's machine. The actual root cause was found by

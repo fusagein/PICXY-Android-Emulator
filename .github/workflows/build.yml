@@ -208,6 +208,7 @@ jobs:
           Get-ChildItem artifacts -Recurse -Depth 1 | Select-Object FullName, Length
           if (-not (Test-Path 'artifacts/PICXY-Android-Emulator-Setup-x64-v0.1.0.msi')) { throw 'MSI was not produced' }
           if (-not (Test-Path 'artifacts/PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip')) { throw 'Portable zip was not produced' }
+          if (-not (Test-Path 'artifacts/PICXY-Android-Emulator-update-win-x64-v0.1.0.zip')) { throw 'Update zip was not produced' }
 
           # The shipped folder must stay clean: exactly PICXY.exe, README.txt and app\.
           $top = Get-ChildItem 'artifacts/app' | Select-Object -ExpandProperty Name | Sort-Object
@@ -248,6 +249,18 @@ jobs:
           Write-Host ("Portable zip top level: " + ($roots -join ', '))
           if (($roots -join '|') -ne 'PICXY') { throw "Portable zip must contain exactly one top-level folder named PICXY (got: $($roots -join ', '))" }
 
+          # The update zip is the small companion: same layout, but no app/engine folder.
+          $updateZip = 'artifacts/PICXY-Android-Emulator-update-win-x64-v0.1.0.zip'
+          $u = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $updateZip))
+          $uNames = $u.Entries | ForEach-Object { $_.FullName }
+          $u.Dispose()
+          $uRoots = $uNames | ForEach-Object { ($_ -split '/')[0] } | Sort-Object -Unique
+          if (($uRoots -join '|') -ne 'PICXY') { throw "Update zip must contain exactly one top-level folder named PICXY (got: $($uRoots -join ', '))" }
+          if ($uNames | Where-Object { $_ -like 'PICXY/app/engine/*' }) { throw 'Update zip must not contain app/engine (it is an update-only package)' }
+          if (-not ($uNames -contains 'PICXY/app/PICXY.Emulator.dll')) { throw 'Update zip is missing the application binaries' }
+          if (-not ($uNames -contains 'PICXY/PICXY.exe')) { throw 'Update zip is missing the launcher' }
+          Write-Host (("Update zip: {0:N0} MB, {1} files, engine excluded" ) -f ((Get-Item $updateZip).Length / 1MB), $uNames.Count)
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -255,6 +268,7 @@ jobs:
           path: |
             artifacts/PICXY-Android-Emulator-Setup-x64-v0.1.0.msi
             artifacts/PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip
+            artifacts/PICXY-Android-Emulator-update-win-x64-v0.1.0.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -286,17 +300,26 @@ jobs:
             ### Install
             1. Download `PICXY-Android-Emulator-Setup-x64-v0.1.0.msi` (per-user install, no admin required)
                or `PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip`.
-            2. Launch PICXY, open **Diagnostics**, click **Install emulator engine** and install at least one
-               Android system image (Android 14 recommended).
+            2. Launch PICXY. Everything is bundled: the Android Emulator, ADB and the Android 14
+               system image ship inside the product, so nothing is downloaded. The 4 GB image is
+               unpacked once on first launch (~1 minute).
             3. Create a device and press Start.
+
+            ### Updating an existing install (93 MB instead of 1.6 GB)
+            `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application and the
+            launcher — no `app\engine\`. Close PICXY, extract it over your existing `PICXY\` folder and
+            choose "Replace the files in the destination". Your devices, settings and the bundled
+            Android engine stay untouched.
 
             ### Notes
             - Hardware virtualization (WHPX / VT-x / AMD-V) is required for usable performance.
               PICXY never disables Hyper-V, VBS, Memory Integrity or Defender.
-            - System images (~1.6 GB each) are not bundled; they are downloaded from Google's repository on demand.
+            - Only the Android 14 (Google APIs, x86_64) image is bundled. Android 13, 15 and 16 images
+              are downloaded from Google's repository on demand from **Diagnostics** if you pick them.
             - Requires Windows 10 22H2 x64 or Windows 11 x64.
           files: |
             artifacts/PICXY-Android-Emulator-Setup-x64-v0.1.0.msi
             artifacts/PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip
+            artifacts/PICXY-Android-Emulator-update-win-x64-v0.1.0.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
