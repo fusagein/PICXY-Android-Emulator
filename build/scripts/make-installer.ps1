@@ -47,7 +47,9 @@ Write-Host "Portable archive: packing (offline engine bundle present: $hasEngine
 # deflates the emulator binaries while leaving the already-compressed system.img.zst alone.
 # GitHub limits a release asset to 2 GiB, so the archive must stay compressed.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+# includeBaseDirectory must be $false: the staging folder is named "portable-staging" but the
+# archive's single top-level folder has to be the PICXY folder inside it.
+[System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ("Portable archive: {0} ({1:N0} MB, single top-level folder: PICXY\)" -f $zip, ((Get-Item $zip).Length / 1MB))
 
