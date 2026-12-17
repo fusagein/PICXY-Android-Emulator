@@ -11,8 +11,10 @@
         app\             the self-contained WinUI 3 application (runtime + DLLs, incl. app\tools\)
 
     This script mirrors exactly that layout into the per-user install folder
-    (%LOCALAPPDATA%\PICXY\Android Emulator): one <Component> per file, one <Directory>
-    per sub-folder, Start-menu and desktop shortcuts pointing at PICXY.exe.
+    (%LOCALAPPDATA%\PICXY\Android Emulator). Every <Component> is emitted *inside* its
+    <Directory> element — the most robust WiX 3 pattern (no Component/@Directory
+    cross-references between sections, which the linker resolves unreliably for deeply
+    nested folders).
 
     The generated file is self-contained and compiles with:
         candle -arch x64 installer/wix/PICXY.generated.wxs -o build/wix/PICXY.wixobj
@@ -41,7 +43,7 @@ $manufacturer = 'PICXY STUDIO'
 $productName = 'PICXY Android Emulator'
 
 # Deterministic, collision-free component GUIDs: UUID-v5 style name-based hash of the
-# file's path relative to the publish root.
+# path relative to the publish root.
 function Get-StableGuid([string]$name) {
     $sha1 = [System.Security.Cryptography.SHA1]::Create()
     try {
@@ -54,83 +56,105 @@ function Get-StableGuid([string]$name) {
     return ([guid]::new($guid)).ToString().ToUpperInvariant()
 }
 
-# ── Collect the directory tree (relative paths, '/' separated) ────────────────
-$allFiles = Get-ChildItem -Path $source -Recurse -File
-$dirIds = @{}          # relative dir ("app", "app/tools") -> WiX directory Id
-$dirOrder = New-Object System.Collections.Generic.List[string]
-$dirCounter = 0
-
-function Register-Dir([string]$relativeDir) {
-    if ($relativeDir -eq '' -or $dirIds.ContainsKey($relativeDir)) { return }
-    $script:dirCounter++
-    $dirIds[$relativeDir] = ('dir' + $script:dirCounter)
-    $dirOrder.Add($relativeDir)
+function Escape-Xml([string]$text) {
+    return $text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;')
 }
-foreach ($file in $allFiles) {
+
+# ── Build an in-memory folder tree: node = @{ Name; Id; Files; Children } ─────
+$rootNode = @{ Name = ''; Id = ''; Files = New-Object System.Collections.Generic.List[object]; Children = @{} }
+$dirCount = 0
+$fileComponents = New-Object System.Collections.Generic.List[string]
+$componentId = 0
+$fileIndex = 0
+
+function Get-Node($pathParts) {
+    $node = $rootNode
+    foreach ($part in $pathParts) {
+        if ($part -eq '') { continue }
+        if (-not $node.Children.ContainsKey($part)) {
+            $script:dirCount++
+            $node.Children[$part] = @{
+                Name     = $part
+                Id       = ('dir' + $script:dirCount)
+                Files    = New-Object System.Collections.Generic.List[object]
+                Children = @{}
+            }
+        }
+        $node = $node.Children[$part]
+    }
+    return $node
+}
+
+foreach ($file in (Get-ChildItem -Path $source -Recurse -File | Sort-Object FullName)) {
     $relative = $file.FullName.Substring($source.Length).TrimStart('\').Replace('\', '/')
-    $dir = ($relative -replace '/[^/]+$', '')
-    while ($dir -ne '' -and -not $dirIds.ContainsKey($dir)) {
-        Register-Dir $dir
-        $dir = ($dir -replace '/[^/]+$', '')
-    }
+    $parts = @($relative -split '/')
+    $fileName = $parts[-1]
+    $dirParts = @()
+    if ($parts.Count -gt 1) { $dirParts = $parts[0..($parts.Count - 2)] }
+    $node = Get-Node $dirParts
+    $node.Files.Add(@{ Path = $file.FullName; Name = $fileName; Relative = $relative })
 }
 
-# ── Components (one per file) ─────────────────────────────────────────────────
-$components = New-Object System.Collections.Generic.List[string]
-$index = 0
-foreach ($file in ($allFiles | Sort-Object FullName)) {
-    $relative = $file.FullName.Substring($source.Length).TrimStart('\').Replace('\', '/')
-    $dir = ($relative -replace '/[^/]+$', '')
-    $guid = Get-StableGuid $relative
-    $directoryAttr = ''
-    if ($dir -ne '') { $directoryAttr = " Directory=`"$($dirIds[$dir])`"" }
-    $components.Add(("      <Component Id=`"cmp{0:D4}`" Guid=`"$guid`"$directoryAttr>" -f $index))
-    # Per-user installs must key each component on an HKCU registry value (WiX ICE38).
-    $components.Add(("        <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"cmp{0:D4}`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />" -f $index))
-    $components.Add(("        <File Id=`"fil{0:D4}`" Source=`"$($file.FullName)`" />" -f $index))
-    $components.Add('      </Component>')
-    $index++
-}
-
-# ── Directory elements for the collected folders, nested recursively ─────────
-$dirTree = New-Object System.Collections.Generic.List[string]
-$removeRefs = New-Object System.Collections.Generic.List[string]
-$script:removeIndex = 0
-function Add-DirNodes([string]$parent, [int]$indent) {
-    $prefix = $parent + '/'
-    $children = $dirOrder | Where-Object {
-        $_.StartsWith($prefix) -and (($_.Substring($prefix.Length)) -notmatch '/')
-    }
-    foreach ($child in ($children | Sort-Object)) {
-        $name = ($child -split '/')[-1]
-        $pad = ' ' * $indent
-        $dirTree.Add("$pad<Directory Id=`"$($dirIds[$child])`" Name=`"$name`">")
-        # Per-user folders must be removed on uninstall (ICE64). The component has to live
-        # inside its Directory element - a Component/@Directory attribute on a component that
-        # is nested under a DirectoryRef is rejected by candle (CNDL0062).
-        $n = $script:removeIndex
-        $pad2 = ' ' * ($indent + 2)
-        $dirTree.Add("$pad2<Component Id=`"rmdir$n`" Guid=`"$(Get-StableGuid ('folder/' + $child))`">")
-        $dirTree.Add("$pad2  <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"rmdir$n`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />")
-        $dirTree.Add("$pad2  <RemoveFolder Id=`"rmf$n`" On=`"uninstall`" />")
-        $dirTree.Add("$pad2</Component>")
-        $removeRefs.Add("      <ComponentRef Id=`"rmdir$n`" />")
-        $script:removeIndex++
-        Add-DirNodes $child ($indent + 2)
-        $dirTree.Add("$pad</Directory>")
-    }
-}
-Add-DirNodes '' 12
-
+# ── Emit XML: the folder tree goes into its own buffer first ────────────────
+$treeSb = New-Object System.Text.StringBuilder
+function Add-Tree([string]$line) { $null = $treeSb.AppendLine($line) }
 $sb = New-Object System.Text.StringBuilder
 function Add([string]$line) { $null = $sb.AppendLine($line) }
 
+$removeRefs = New-Object System.Collections.Generic.List[string]
+
+function Write-Node($node, [int]$indent) {
+    $pad = ' ' * $indent
+    foreach ($file in $node.Files) {
+        $id = $script:componentId
+        $script:componentId++
+        Add-Tree ($pad + ('<Component Id="cmp{0:D4}" Guid="{1}">' -f $id, (Get-StableGuid $file.Relative)))
+        # Per-user installs key each component on an HKCU registry value (WiX ICE38).
+        Add-Tree ($pad + ('  <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="cmp{0:D4}" Type="integer" Value="1" KeyPath="yes" />' -f $id))
+        Add-Tree ($pad + ('  <File Id="fil{0:D4}" Source="{1}" />' -f $script:fileIndex, (Escape-Xml $file.Path)))
+        Add-Tree ($pad + '</Component>')
+        $script:fileIndex++
+    }
+    foreach ($name in ($node.Children.Keys | Sort-Object)) {
+        $child = $node.Children[$name]
+        Add-Tree ($pad + ('<Directory Id="{0}" Name="{1}">' -f $child.Id, (Escape-Xml $child.Name)))
+        # Per-user folders must be removed on uninstall (ICE64). The component lives inside
+        # its Directory element, which is also the only place WiX accepts it (CNDL0062).
+        $n = $script:removeIndex
+        $script:removeIndex++
+        Add-Tree ($pad + ('  <Component Id="rmdir{0}" Guid="{1}">' -f $n, (Get-StableGuid ('folder/' + (Get-NodePath $child.Id)))))
+        Add-Tree ($pad + ('    <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="rmdir{0}" Type="integer" Value="1" KeyPath="yes" />' -f $n))
+        Add-Tree ($pad + ('    <RemoveFolder Id="rmf{0}" On="uninstall" />' -f $n))
+        Add-Tree ($pad + '  </Component>')
+        $script:removeRefs.Add(('rmdir{0}' -f $n))
+        Write-Node $child ($indent + 2)
+        Add-Tree ($pad + '</Directory>')
+    }
+}
+
+# Path of a directory id, used for stable GUIDs of the RemoveFolder components.
+$script:pathById = @{}
+function Index-Paths($node, [string]$prefix) {
+    foreach ($name in $node.Children.Keys) {
+        $child = $node.Children[$name]
+        $full = if ($prefix -eq '') { $name } else { $prefix + '/' + $name }
+        $script:pathById[$child.Id] = $full
+        Index-Paths $child $full
+    }
+}
+Index-Paths $rootNode ''
+function Get-NodePath([string]$id) { return $script:pathById[$id] }
+
+$script:removeIndex = 0
+$script:removeRefs = $removeRefs
+Write-Node $rootNode 12
+
 Add '<?xml version="1.0" encoding="UTF-8"?>'
-Add '<!-- GENERATED by build/scripts/generate-wix.ps1 — do not edit by hand. -->'
+Add '<!-- GENERATED by build/scripts/generate-wix.ps1 - do not edit by hand. -->'
 Add '<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">'
 Add "  <Product Id=`"$productId`" Name=`"$productName`" Language=`"1033`" Version=`"$Version`" Manufacturer=`"$manufacturer`" UpgradeCode=`"$upgradeCode`">"
 Add '    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64"'
-Add '             Description="PICXY Android Emulator — native Windows Android emulator"'
+Add '             Description="PICXY Android Emulator - native Windows Android emulator"'
 Add '             Comments="Installs the PICXY desktop application and native companion tools." />'
 Add '    <MajorUpgrade DowngradeErrorMessage="A newer version of PICXY Android Emulator is already installed." />'
 Add '    <MediaTemplate EmbedCab="yes" />'
@@ -141,7 +165,7 @@ Add '    <Directory Id="TARGETDIR" Name="SourceDir">'
 Add '      <Directory Id="LocalAppDataFolder">'
 Add '        <Directory Id="ProgramsFolder" Name="PICXY">'
 Add '          <Directory Id="INSTALLFOLDER" Name="Android Emulator">'
-foreach ($line in $dirTree) { Add $line }
+foreach ($line in $treeSb.ToString().TrimEnd().Split("`n")) { Add $line.TrimEnd("`r") }
 Add '          </Directory>'
 Add '        </Directory>'
 Add '      </Directory>'
@@ -191,23 +215,16 @@ Add '      <ComponentRef Id="StartMenuShortcut" />'
 Add '      <ComponentRef Id="DesktopShortcut" />'
 Add '      <ComponentRef Id="InstallFolder" />'
 Add '      <ComponentRef Id="ProgramsFolder" />'
-foreach ($line in $removeRefs) { Add $line }
-Add '      <ComponentGroupRef Id="AppFiles" />'
+foreach ($id in $removeRefs) { Add "      <ComponentRef Id=`"$id`" />" }
 Add '    </Feature>'
 Add ''
 Add '    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />'
 Add '    <UIRef Id="WixUI_InstallDir" />'
 Add '    <UIRef Id="WixUI_ErrorProgressText" />'
 Add '  </Product>'
-Add ''
-Add '  <Fragment>'
-Add '    <ComponentGroup Id="AppFiles">'
-foreach ($line in $components) { Add $line }
-Add '    </ComponentGroup>'
-Add '  </Fragment>'
 Add '</Wix>'
 
 $outPath = Join-Path $root $OutputFile
 New-Item -ItemType Directory -Force -Path (Split-Path $outPath) | Out-Null
 Set-Content -Path $outPath -Value $sb.ToString() -Encoding UTF8
-Write-Host "Generated WiX source: $outPath ($index files, $($dirOrder.Count) folders)"
+Write-Host "Generated WiX source: $outPath ($($fileIndex) files, $dirCount folders)"
