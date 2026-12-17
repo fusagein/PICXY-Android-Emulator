@@ -51,25 +51,46 @@ function Write-Step([string]$text) {
     Write-Host "=== $text ===" -ForegroundColor White
 }
 
-function Get-Remote([string]$url, [string]$destination, [string]$expectedSha1) {
-    if ((Test-Path $destination) -and $expectedSha1) {
-        $existing = (Get-FileHash -Path $destination -Algorithm SHA1).Hash.ToLowerInvariant()
-        if ($existing -eq $expectedSha1) {
-            Write-Host "  cached: $(Split-Path $destination -Leaf)"
-            return
+function Get-Remote([string]$url, [string]$destination, [string]$expectedSha1, [int64]$expectedSize = 0) {
+    if (Test-Path $destination) {
+        if ($expectedSha1) {
+            $existing = (Get-FileHash -Path $destination -Algorithm SHA1).Hash.ToLowerInvariant()
+            if ($existing -eq $expectedSha1) { Write-Host "  cached: $(Split-Path $destination -Leaf)"; return }
+        } elseif ($expectedSize -gt 0 -and (Get-Item $destination).Length -eq $expectedSize) {
+            Write-Host "  cached: $(Split-Path $destination -Leaf)"; return
         }
+        Remove-Item $destination -Force -ErrorAction SilentlyContinue
     }
-    Write-Host "  downloading $(Split-Path $destination -Leaf) ..."
-    & curl.exe -sSL --retry 4 --retry-delay 5 -o $destination $url
-    if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
-    if ($expectedSha1) {
-        $actual = (Get-FileHash -Path $destination -Algorithm SHA1).Hash.ToLowerInvariant()
-        if ($actual -ne $expectedSha1) {
+
+    $leaf = Split-Path $destination -Leaf
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        Write-Host "  downloading $leaf (attempt $attempt) ..."
+        & curl.exe -sSL --fail --retry 3 --retry-delay 5 -C - -o $destination $url
+        $exit = $LASTEXITCODE
+        if (-not (Test-Path $destination)) { Start-Sleep -Seconds 5; continue }
+
+        $size = (Get-Item $destination).Length
+        if ($expectedSize -gt 0 -and $size -ne $expectedSize) {
+            Write-Host ("  incomplete: got {0:N0} bytes, expected {1:N0} bytes" -f $size, $expectedSize)
             Remove-Item $destination -Force -ErrorAction SilentlyContinue
-            throw "SHA-1 mismatch for $(Split-Path $destination -Leaf): expected $expectedSha1, got $actual"
+            Start-Sleep -Seconds 5
+            continue
         }
-        Write-Host "  SHA-1 verified: $actual"
+        if ($exit -ne 0) { Write-Host "  curl exit $exit"; Start-Sleep -Seconds 5; continue }
+
+        if ($expectedSha1) {
+            $actual = (Get-FileHash -Path $destination -Algorithm SHA1).Hash.ToLowerInvariant()
+            if ($actual -ne $expectedSha1) {
+                Write-Host "  SHA-1 mismatch (got $actual) - discarding and retrying"
+                Remove-Item $destination -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 5
+                continue
+            }
+            Write-Host "  SHA-1 verified: $actual"
+        }
+        return
     }
+    throw "Download failed after 4 attempts: $url"
 }
 
 function Expand-Zip([string]$zip, [string]$destination) {
@@ -114,7 +135,7 @@ Write-Host ("  image    : {0} ({1:N0} MB)" -f $imageArchive.Url, ($imageArchive.
 # ── 2. Android Emulator (trimmed to x86_64) ───────────────────────────────────
 Write-Step '2/6 Android Emulator'
 $emulatorZip = Join-Path $cache 'emulator-windows.zip'
-Get-Remote ('https://dl.google.com/android/repository/' + $emulatorArchive.Url) $emulatorZip $emulatorArchive.Sha1
+Get-Remote ('https://dl.google.com/android/repository/' + $emulatorArchive.Url) $emulatorZip $emulatorArchive.Sha1 $emulatorArchive.Size
 $emulatorStage = Join-Path $cache 'emulator-stage'
 Expand-Zip $emulatorZip $emulatorStage
 $emulatorSource = Join-Path $emulatorStage 'emulator'
@@ -170,7 +191,7 @@ Copy-Item $zstdExe.FullName (Join-Path $out 'tools/zstd.exe') -Force
 # ── 5. Android 14 system image, with the 4 GB system.img zstd-compressed ──────
 Write-Step '5/6 Android 14 system image'
 $imageZip = Join-Path $cache ($imageArchive.Url)
-Get-Remote ('https://dl.google.com/android/repository/' + $imageArchive.Url) $imageZip $imageArchive.Sha1
+Get-Remote ('https://dl.google.com/android/repository/' + $imageArchive.Url) $imageZip $imageArchive.Sha1 $imageArchive.Size
 
 $imageRelative = ($ImagePackage -split ';' | Select-Object -Skip 1) -join '/'
 $imageTarget = Join-Path $out ('system-images/' + $imageRelative)
