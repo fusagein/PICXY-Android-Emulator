@@ -56,7 +56,12 @@ if (-not (Test-Path $wxs)) {
 if ($LASTEXITCODE -ne 0) { throw "candle failed" }
 
 $msi = Join-Path $outDir "PICXY-Android-Emulator-Setup-x64-v$Version.msi"
-& $light -nologo -ext WixUIExtension -cultures:en-us -out $msi (Join-Path $wixDir 'PICXY.wixobj')
+# ICE03 / ICE30 are suppressed deliberately: the self-contained Windows App SDK output contains
+# MUI satellite resource assemblies (Microsoft.ui.xaml.dll.mui, ...) that carry no version-resource
+# language id and share the same 8.3 short name across language folders. Both are benign for a
+# per-user MSI; every other ICE check stays enabled.
+& $light -nologo -ext WixUIExtension -cultures:en-us -sice:ICE03 -sice:ICE30 `
+    -out $msi (Join-Path $wixDir 'PICXY.wixobj')
 if ($LASTEXITCODE -ne 0) { throw "light failed" }
 
 Write-Host "Installer: $msi"
