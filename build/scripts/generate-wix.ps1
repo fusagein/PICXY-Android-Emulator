@@ -1,12 +1,19 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Generates the WiX 3 source for the PICXY MSI from the published app directory.
+    Generates the complete WiX v3 source for the PICXY MSI from the published app directory.
 
 .DESCRIPTION
-    The generated file contains one <Component> per file in artifacts/app plus the
-    per-user data cleanup, so the installer stays correct when the .NET output changes.
-    Output: installer/wix/PICXY.generated.wxs
+    One <Component> is emitted per file in artifacts/app (plus artifacts/app/tools/*.exe), with the
+    Start-menu and desktop shortcuts and a per-user install scope. Because the file list is derived
+    from the actual publish output, the installer stays correct as the .NET output changes.
+
+    The generated file is self-contained and compiles with:
+        candle -arch x64 installer/wix/PICXY.generated.wxs -o build/wix/PICXY.wixobj
+        light build/wix/PICXY.wixobj -ext WixUIExtension -cultures:en-us -o PICXY.msi
+
+.OUTPUTS
+    installer/wix/PICXY.generated.wxs
 #>
 param(
     [string]$Version = '0.1.0',
@@ -21,74 +28,114 @@ Set-Location $root
 $source = Join-Path $root $SourceDir
 if (-not (Test-Path $source)) { throw "Published app directory not found: $source" }
 
-$appId = '{{7C1B2C4E-9D3A-4F6B-8A21-5E0D3C9B7F10}}'
-$upgradeCode = '{{B4E8F1A2-3C5D-4E7F-9A0B-1C2D3E4F5A6B}}'
+$productId = '{7C1B2C4E-9D3A-4F6B-8A21-5E0D3C9B7F10}'
+$upgradeCode = '{B4E8F1A2-3C5D-4E7F-9A0B-1C2D3E4F5A6B}'
 $manufacturer = 'PICXY STUDIO'
 $productName = 'PICXY Android Emulator'
 
-$sb = New-Object System.Text.StringBuilder
-$null = $sb.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
-$null = $sb.AppendLine('<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">')
-$null = $sb.AppendLine("  <Product Id=`"$appId`" Name=`"$productName`" Language=`"1033`" Version=`"$Version`" Manufacturer=`"$manufacturer`" UpgradeCode=`"$upgradeCode`">")
-$null = $sb.AppendLine('    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" Description="PICXY Android Emulator" />')
-$null = $sb.AppendLine('    <MajorUpgrade DowngradeErrorMessage="A newer version of PICXY Android Emulator is already installed." />')
-$null = $sb.AppendLine('    <MediaTemplate EmbedCab="yes" />')
-$null = $sb.AppendLine('    <Property Id="ARPPRODUCTICON" Value="PicxyIcon" />')
-$null = $sb.AppendLine('    <Icon Id="PicxyIcon" SourceFile="assets\branding\picxy.ico" />')
-$null = $sb.AppendLine('    <Directory Id="TARGETDIR" Name="SourceDir">')
-$null = $sb.AppendLine('      <Directory Id="LocalAppDataFolder">')
-$null = $sb.AppendLine('        <Directory Id="ProgramsFolder" Name="PICXY">')
-$null = $sb.AppendLine('          <Directory Id="INSTALLFOLDER" Name="Android Emulator">')
-$null = $sb.AppendLine('            <Directory Id="ToolsFolder" Name="tools" />')
-$null = $sb.AppendLine('          </Directory>')
-$null = $sb.AppendLine('        </Directory>')
-$null = $sb.AppendLine('      </Directory>')
-$null = $sb.AppendLine('    </Directory>')
-
-# Feature + component groups
-$null = $sb.AppendLine('    <Feature Id="MainFeature" Title="PICXY Android Emulator" Level="1">')
-
-$files = Get-ChildItem -Path $source -Recurse -File | Where-Object { $_.FullName -notmatch '\\tools\\' }
+# Build the file components first so the file count is known for the summary.
+$appComponents = New-Object System.Collections.Generic.List[string]
 $index = 0
-$null = $sb.AppendLine("      <ComponentGroup Id=`"AppFiles`" Directory=`"INSTALLFOLDER`">")
+$files = Get-ChildItem -Path $source -Recurse -File | Where-Object { $_.FullName -notmatch '\\tools\\' }
 foreach ($file in $files) {
-    $relative = $file.FullName.Substring($source.Length).TrimStart('\')
-    $id = "cmp{0:D4}" -f $index
-    $fileId = "fil{0:D4}" -f $index
-    $null = $sb.AppendLine("        <Component Id=`"$id`" Guid=`"*`">")
-    $null = $sb.AppendLine("          <File Id=`"$fileId`" Source=`"$($file.FullName)`" KeyPath=`"yes`" />")
-    $null = $sb.AppendLine('        </Component>')
+    $appComponents.Add(("        <Component Id=`"cmp{0:D4}`" Guid=`"*`">" -f $index))
+    $appComponents.Add(("          <File Id=`"fil{0:D4}`" Source=`"$($file.FullName)`" KeyPath=`"yes`" />" -f $index))
+    $appComponents.Add('        </Component>')
     $index++
 }
-$null = $sb.AppendLine('      </ComponentGroup>')
-$null = $sb.AppendLine("      <ComponentRef Id=`"AppFiles`" />")
 
-# Native tools (Rust + C++) next to the app
+$toolComponents = New-Object System.Collections.Generic.List[string]
 $toolsDir = Join-Path $source 'tools'
 if (Test-Path $toolsDir) {
-    $tools = Get-ChildItem -Path $toolsDir -File -Filter '*.exe'
-    if ($tools.Count -gt 0) {
-        $null = $sb.AppendLine("      <ComponentGroup Id=`"ToolFiles`" Directory=`"ToolsFolder`">")
-        $t = 0
-        foreach ($tool in $tools) {
-            $null = $sb.AppendLine("        <Component Id=`"cmptool{0:D2}`" Guid=`"*`">" -f $t)
-            $null = $sb.AppendLine("          <File Id=`"filtool{0:D2}`" Source=`"$($tool.FullName)`" KeyPath=`"yes`" />" -f $t)
-            $null = $sb.AppendLine('        </Component>')
-            $t++
-        }
-        $null = $sb.AppendLine('      </ComponentGroup>')
-        $null = $sb.AppendLine("      <ComponentRef Id=`"ToolFiles`" />")
+    $t = 0
+    foreach ($tool in (Get-ChildItem -Path $toolsDir -File -Filter '*.exe')) {
+        $toolComponents.Add(("        <Component Id=`"cmptool{0:D2}`" Guid=`"*`">" -f $t))
+        $toolComponents.Add(("          <File Id=`"filtool{0:D2}`" Source=`"$($tool.FullName)`" KeyPath=`"yes`" />" -f $t))
+        $toolComponents.Add('        </Component>')
+        $t++
     }
 }
 
-$null = $sb.AppendLine('    </Feature>')
-$null = $sb.AppendLine('    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />')
-$null = $sb.AppendLine('    <UIRef Id="WixUI_InstallDir" />')
-$null = $sb.AppendLine('    <UIRef Id="WixUI_ErrorProgressText" />')
-$null = $sb.AppendLine('  </Product>')
-$null = $sb.AppendLine('</Wix>')
+$sb = New-Object System.Text.StringBuilder
+function Add([string]$line) { $null = $sb.AppendLine($line) }
+
+Add '<?xml version="1.0" encoding="UTF-8"?>'
+Add '<!-- GENERATED by build/scripts/generate-wix.ps1 — do not edit by hand. -->'
+Add '<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">'
+Add "  <Product Id=`"$productId`" Name=`"$productName`" Language=`"1033`" Version=`"$Version`" Manufacturer=`"$manufacturer`" UpgradeCode=`"$upgradeCode`">"
+Add '    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64"'
+Add '             Description="PICXY Android Emulator — native Windows Android emulator"'
+Add '             Comments="Installs the PICXY desktop application and native companion tools." />'
+Add '    <MajorUpgrade DowngradeErrorMessage="A newer version of PICXY Android Emulator is already installed." />'
+Add '    <MediaTemplate EmbedCab="yes" />'
+Add '    <Property Id="ARPPRODUCTICON" Value="PicxyIcon" />'
+Add '    <Icon Id="PicxyIcon" SourceFile="assets\branding\picxy.ico" />'
+Add ''
+Add '    <Directory Id="TARGETDIR" Name="SourceDir">'
+Add '      <Directory Id="LocalAppDataFolder">'
+Add '        <Directory Id="ProgramsFolder" Name="PICXY">'
+Add '          <Directory Id="INSTALLFOLDER" Name="Android Emulator">'
+Add '            <Directory Id="ToolsFolder" Name="tools" />'
+Add '          </Directory>'
+Add '        </Directory>'
+Add '      </Directory>'
+Add '      <Directory Id="ProgramMenuFolder">'
+Add '        <Directory Id="ApplicationProgramsFolder" Name="PICXY Android Emulator" />'
+Add '      </Directory>'
+Add '      <Directory Id="DesktopFolder" />'
+Add '    </Directory>'
+Add ''
+Add '    <DirectoryRef Id="ApplicationProgramsFolder">'
+Add '      <Component Id="StartMenuShortcut" Guid="*">'
+Add '        <Shortcut Id="StartMenuShortcut" Name="PICXY Android Emulator"'
+Add '                  Description="Native Windows Android emulator"'
+Add '                  Target="[INSTALLFOLDER]PICXY.Emulator.exe" WorkingDirectory="INSTALLFOLDER" />'
+Add '        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />'
+Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />'
+Add '      </Component>'
+Add '    </DirectoryRef>'
+Add ''
+Add '    <DirectoryRef Id="DesktopFolder">'
+Add '      <Component Id="DesktopShortcut" Guid="*">'
+Add '        <Shortcut Id="DesktopShortcut" Name="PICXY Android Emulator"'
+Add '                  Target="[INSTALLFOLDER]PICXY.Emulator.exe" WorkingDirectory="INSTALLFOLDER" />'
+Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />'
+Add '      </Component>'
+Add '    </DirectoryRef>'
+Add ''
+Add '    <!-- Uninstaller: the MSI removes every installed file and the Start-menu folder.'
+Add '         Devices, Android images and logs in %LOCALAPPDATA%\PICXY\Emulator are kept on purpose:'
+Add '         silently deleting user devices would be destructive. -->'
+Add '    <Feature Id="MainFeature" Title="PICXY Android Emulator" Level="1">'
+Add '      <ComponentRef Id="StartMenuShortcut" />'
+Add '      <ComponentRef Id="DesktopShortcut" />'
+Add '      <ComponentGroupRef Id="AppFiles" />'
+if ($toolComponents.Count -gt 0) { Add '      <ComponentGroupRef Id="ToolFiles" />' }
+Add '    </Feature>'
+Add ''
+Add '    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />'
+Add '    <UIRef Id="WixUI_InstallDir" />'
+Add '    <UIRef Id="WixUI_ErrorProgressText" />'
+Add '  </Product>'
+Add ''
+Add '  <Fragment>'
+Add '    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">'
+foreach ($line in $appComponents) { Add $line }
+Add '    </ComponentGroup>'
+Add '  </Fragment>'
+
+if ($toolComponents.Count -gt 0) {
+    Add ''
+    Add '  <Fragment>'
+    Add '    <ComponentGroup Id="ToolFiles" Directory="ToolsFolder">'
+    foreach ($line in $toolComponents) { Add $line }
+    Add '    </ComponentGroup>'
+    Add '  </Fragment>'
+}
+
+Add '</Wix>'
 
 $outPath = Join-Path $root $OutputFile
 New-Item -ItemType Directory -Force -Path (Split-Path $outPath) | Out-Null
 Set-Content -Path $outPath -Value $sb.ToString() -Encoding UTF8
-Write-Host "Generated WiX source: $outPath ($index app files)"
+Write-Host "Generated WiX source: $outPath ($index app files, $($toolComponents.Count / 3) tool files)"
