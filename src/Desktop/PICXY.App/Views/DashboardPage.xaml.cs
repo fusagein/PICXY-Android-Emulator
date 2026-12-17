@@ -81,7 +81,9 @@ public sealed partial class DashboardPage : UserControl
         _provisioning = true;
         SetupBanner.Visibility = Visibility.Visible;
         SetupTitle.Text = "Setting up PICXY Android Emulator";
-        SetupMessage.Text = "PICXY is downloading the official Android Emulator, ADB and the Android 14 system image from Google. One-time setup (~2 GB) — you can keep using the app while it runs.";
+        SetupMessage.Text = _services.Provisioner.HasOfflineBundle
+            ? "PICXY is installing the bundled Android Emulator, ADB and the Android 14 system image from inside the app folder. No internet connection is needed — the 4 GB system image is unpacked once (this takes about a minute)."
+            : "PICXY is downloading the official Android Emulator, ADB and the Android 14 system image from Google. One-time setup (~2 GB) — you can keep using the app while it runs.";
         SetupRetryButton.Visibility = Visibility.Collapsed;
 
         try

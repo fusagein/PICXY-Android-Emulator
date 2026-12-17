@@ -24,7 +24,8 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
     [switch]$SkipTests,
-    [string]$Runtime = 'win-x64'
+    [string]$Runtime = 'win-x64',
+    [switch]$SkipOfflineEngine
 )
 
 $ErrorActionPreference = 'Stop'
@@ -123,8 +124,11 @@ Get-ChildItem $appInner -Directory | Where-Object {
 # Drop development leftovers that only add noise to the application folder.
 # -Include only filters when the path contains a wildcard, so enumerate recursively and
 # match on the extension: sub-folders (app\tools, app\en-us) must be cleaned too.
+# Never touch app\engine: the bundled Android system image ships .xml config files that the
+# emulator needs at boot (apns-conf.xml, radioconfig.xml, display settings...).
+$enginePath = Join-Path $appInner 'engine'
 Get-ChildItem $appInner -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -in '.pdb', '.xml', '.lib', '.exp', '.iobj', '.ipdb' } |
+    Where-Object { $_.Extension -in '.pdb', '.xml', '.lib', '.exp', '.iobj', '.ipdb' -and $_.FullName -notlike "*$([IO.Path]::DirectorySeparatorChar)engine$([IO.Path]::DirectorySeparatorChar)*" } |
     Remove-Item -Force -ErrorAction SilentlyContinue
 
 # The native launcher becomes the single click target at the top of the folder.
@@ -143,20 +147,38 @@ $quickStart = @(
     'START HERE',
     '  Double-click  PICXY.exe',
     '',
-    'The first launch downloads the official Android Emulator, ADB and the',
-    'Android 14 system image (~2 GB, one time) with a progress bar in the app.',
-    'After that, creating and starting a virtual device needs one click.',
+    'Everything is bundled. Nothing is downloaded - the Android Emulator, ADB and',
+    'the Android 14 system image already ship inside the app folder.',
+    'The first launch unpacks the 4 GB system image into',
+    '  %LOCALAPPDATA%\\PICXY\\Emulator\\engine',
+    'which takes a minute and happens once; then create a device and press Start.',
     '',
     'FOLDER LAYOUT',
     '  PICXY.exe   - start PICXY (this is the only file you need to click)',
-    '  app\        - the application itself (runtime + DLLs) - do not move files out of it',
+    '  app\\        - the application (runtime + DLLs + engine\\ with Android)',
     '',
-    'Devices, downloaded images and logs live in:',
-    '  %LOCALAPPDATA%\PICXY\Emulator',
-    '',
-    'No installer and no administrator rights are required.'
+    'No internet connection, no installer and no administrator rights are required.'
 )
 Set-Content -Path (Join-Path $appOut 'README.txt') -Value $quickStart -Encoding ASCII
+
+# ── Offline engine bundle: ship the Android Emulator, ADB and the Android 14 image inside the app ──
+# This is what makes the product usable with zero downloads. build/scripts/fetch-offline-engine.ps1
+# prepares artifacts/offline-engine (it caches the Google archives, so later builds are fast).
+$bundleSource = Join-Path $artifacts 'offline-engine'
+if (-not $SkipOfflineEngine) {
+    if (-not (Test-Path (Join-Path $bundleSource 'offline-bundle.json'))) {
+        Write-Step 'Fetching the offline engine bundle (Android Emulator + ADB + Android 14 image)'
+        & (Join-Path $PSScriptRoot 'fetch-offline-engine.ps1') -OutputDir 'artifacts/offline-engine'
+        if ($LASTEXITCODE -ne 0) { throw 'fetch-offline-engine.ps1 failed' }
+    } else {
+        Write-Host "Offline engine bundle already present: $bundleSource"
+    }
+    $engineTarget = Join-Path $appInner 'engine'
+    if (Test-Path $engineTarget) { Remove-Item $engineTarget -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $engineTarget | Out-Null
+    Copy-Item -Path (Join-Path $bundleSource '*') -Destination $engineTarget -Recurse -Force
+    Write-Host ("Offline engine bundled: {0:N0} MB" -f ((Get-ChildItem $engineTarget -Recurse -File | Measure-Object Length -Sum).Sum / 1MB))
+}
 
 # ── Ship-blocking guard: the app's own resource index and compiled XAML must be present ──
 # Without PICXY.Emulator.pri and the .xbf files a WinUI 3 app builds and publishes fine but

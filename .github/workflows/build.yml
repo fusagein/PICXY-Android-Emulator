@@ -118,6 +118,23 @@ jobs:
         with:
           workspaces: src/Rust
 
+      - name: Cache offline engine downloads
+        uses: actions/cache@v4
+        if: github.event_name != 'pull_request'
+        with:
+          path: artifacts/offline-cache
+          key: picxy-offline-cache-${{ hashFiles('build/scripts/fetch-offline-engine.ps1') }}
+          restore-keys: picxy-offline-cache-
+
+      - name: Prepare the offline Android engine bundle
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          # Downloads (and caches) the official Android Emulator, ADB and the Android 14 image,
+          # trims it and zstd-compresses the 4 GB system image -> artifacts/offline-engine (~1.9 GB).
+          ./build/scripts/fetch-offline-engine.ps1 -OutputDir 'artifacts/offline-engine'
+          if (-not (Test-Path 'artifacts/offline-engine/offline-bundle.json')) { throw 'Offline engine bundle was not produced' }
+
       - name: Locate or install WiX Toolset 3.14
         shell: pwsh
         run: |
@@ -199,6 +216,24 @@ jobs:
           if (($top -join '|') -ne ($expected -join '|')) { throw "Unexpected top level in artifacts/app: $($top -join ', ')" }
           if (-not (Test-Path 'artifacts/app/app/PICXY.Emulator.exe')) { throw 'Desktop executable missing from artifacts/app/app' }
 
+          # The offline engine must be inside the product: emulator + adb + Android 14 image.
+          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') {
+            $engine = 'artifacts/app/app/engine'
+            foreach ($required in @(
+              "$engine/offline-bundle.json",
+              "$engine/emulator/emulator.exe",
+              "$engine/emulator/qemu/windows-x86_64/qemu-system-x86_64.exe",
+              "$engine/tools/platform-tools/adb.exe",
+              "$engine/tools/zstd.exe",
+              "$engine/system-images/android-34/google_apis/x86_64/system.img.zst",
+              "$engine/system-images/android-34/google_apis/x86_64/ramdisk.img",
+              "$engine/system-images/android-34/google_apis/x86_64/kernel-ranchu"
+            )) {
+              if (-not (Test-Path $required)) { throw "Offline engine is incomplete, missing: $required" }
+            }
+            Write-Host ("Offline engine in the product: {0:N0} MB" -f ((Get-ChildItem $engine -Recurse -File | Measure-Object Length -Sum).Sum / 1MB))
+          }
+
           # The launcher must be a real PE executable that resolves its own path.
           $launcher = Get-Item 'artifacts/app/PICXY.exe'
           Write-Host ("Launcher: {0} bytes" -f $launcher.Length)
@@ -238,7 +273,9 @@ jobs:
             ### What is in this build
             - WinUI 3 desktop app: Dashboard, My Devices, Create Device, App Manager, Game Controls,
               Performance, Multi-Instance, Settings, Diagnostics (100% native XAML — no Electron/WebView2).
-            - Emulator engine installer: downloads the official Android Emulator, ADB platform-tools and
+            - Offline engine: the official Android Emulator, ADB platform-tools and the Android 14 system
+              image are bundled inside the app, so the first device boots without any download.
+            - Emulator engine installer (fallback): downloads the official Android Emulator, ADB platform-tools and
               Android 13–16 system images from dl.google.com, with SHA-1 verification of the emulator archive.
             - Instance lifecycle: create, start, stop, restart, clone, rename, delete, export/import.
             - ADB integration: package listing, APK install (incl. drag-and-drop), launch, uninstall, screenshots.

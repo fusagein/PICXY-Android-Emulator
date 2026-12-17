@@ -1,0 +1,91 @@
+using PICXY.Core.Abstractions;
+using PICXY.Core.Models;
+using PICXY.Core.Storage;
+using PICXY.EmulatorManager;
+using Xunit;
+
+namespace PICXY.Core.Tests;
+
+/// <summary>
+/// Verifies the offline engine bundle contract: when app\engine is present the product must be
+/// able to provision itself with no network access, and the Android 14 image path the installer
+/// writes must be the one the emulator reads (image.sysdir.1).
+/// </summary>
+public sealed class OfflineBundleTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "picxy-bundle-tests-" + Guid.NewGuid().ToString("N"));
+
+    public OfflineBundleTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    private sealed class SilentLogger : IAppLogger
+    {
+        public string LogDirectory => Path.GetTempPath();
+        public void Write(LogLevel level, string category, string message, Exception? exception = null) { }
+        public void Info(string category, string message) { }
+        public void Warn(string category, string message) { }
+        public void Error(string category, string message, Exception? ex = null) { }
+        public void Debug(string category, string message) { }
+    }
+
+    /// <summary>Android 14 is what the shipped bundle carries and what the first-run provisioner installs.</summary>
+    [Fact]
+    public void Default_image_is_android_14_google_apis_x86_64()
+    {
+        var version = AndroidCatalog.Supported.First(v => v.Id == "android-14");
+        Assert.Equal("system-images;android-34;google_apis;x86_64", version.SystemImagePackage);
+        Assert.Equal("x86_64", version.Abi);
+    }
+
+    /// <summary>The engine installer must resolve the bundled image directory to the same path the bundle uses.</summary>
+    [Fact]
+    public void Bundled_image_directory_matches_engine_installer_layout()
+    {
+        var paths = PicxyPaths.Default(_root);
+        var engine = new EngineInstaller(paths, new SdkRepository(new HttpClient()), new SilentLogger());
+        var expected = Path.Combine(paths.EngineRoot, "system-images", "android-34", "google_apis", "x86_64");
+        Assert.Equal(expected, engine.ExpectedImageDirectory("system-images;android-34;google_apis;x86_64"));
+    }
+
+    /// <summary>Without the bundle next to the executable, the provisioner must report no offline engine.</summary>
+    [Fact]
+    public void Offline_bundle_is_unavailable_when_no_engine_folder_is_next_to_the_app()
+    {
+        var paths = PicxyPaths.Default(_root);
+        paths.EnsureCreated();
+        var bundle = new OfflineBundle(paths, new SilentLogger());
+        // The test host has no app\engine folder, so this must not claim a bundle is available.
+        Assert.False(bundle.IsAvailable);
+        Assert.False(bundle.RequiresImageExpansion);
+    }
+
+    /// <summary>A bundle whose .pri/source.properties/system.img.zst are present must be detected as needing expansion.</summary>
+    [Fact]
+    public void Requires_engine_folder_layout_is_checked_for_the_compressed_image()
+    {
+        var engine = Path.Combine(AppContext.BaseDirectory, "engine");
+        Directory.CreateDirectory(engine);
+        File.WriteAllText(Path.Combine(engine, "offline-bundle.json"), "{}");
+        var image = Path.Combine(engine, "system-images", "android-34", "google_apis", "x86_64");
+        Directory.CreateDirectory(image);
+        File.WriteAllText(Path.Combine(image, "source.properties"), "Pkg.Revision=14");
+        File.WriteAllBytes(Path.Combine(image, "system.img.zst"), [0x28, 0xB5, 0x2F, 0xFD]);
+
+        try
+        {
+            var paths = PicxyPaths.Default(_root);
+            paths.EnsureCreated();
+            var bundle = new OfflineBundle(paths, new SilentLogger());
+            Assert.True(bundle.IsAvailable);
+            Assert.True(bundle.RequiresImageExpansion);
+        }
+        finally
+        {
+            try { Directory.Delete(engine, recursive: true); } catch { /* best-effort */ }
+        }
+    }
+}

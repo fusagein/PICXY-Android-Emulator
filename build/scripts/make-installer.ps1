@@ -39,9 +39,17 @@ Copy-Item -Path (Join-Path $appDir '*') -Destination $portableRoot -Recurse -For
 
 $zip = Join-Path $outDir "PICXY-Android-Emulator-portable-win-x64-v$Version.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $zip -CompressionLevel Optimal
+# The offline engine bundle (system.img.zst ~1.2 GB + the emulator) is already compressed, so a
+# fast "no compression" pass keeps the release job reasonable. Everything else is small.
+$hasEngine = Test-Path (Join-Path $appDir 'app/engine/system-images')
+Write-Host "Portable archive: packing (offline engine bundle present: $hasEngine)"
+# ZipFile (not Compress-Archive) because the archive is > 2 GB uncompressed: it writes ZIP64 and
+# deflates the emulator binaries while leaving the already-compressed system.img.zst alone.
+# GitHub limits a release asset to 2 GiB, so the archive must stay compressed.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
 Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
-Write-Host "Portable archive: $zip (single top-level folder: PICXY\\)"
+Write-Host ("Portable archive: {0} ({1:N0} MB, single top-level folder: PICXY\)" -f $zip, ((Get-Item $zip).Length / 1MB))
 
 if ($PortableOnly) { exit 0 }
 

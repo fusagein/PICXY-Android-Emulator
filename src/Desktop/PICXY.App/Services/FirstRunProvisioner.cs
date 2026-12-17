@@ -4,12 +4,13 @@ using PICXY.EmulatorManager;
 namespace PICXY.App.Services;
 
 /// <summary>
-/// First-run auto-provisioning: on the very first launch (or when the engine is missing) PICXY
-/// fetches the official Android Emulator, ADB platform-tools and the default Android 14 system
-/// image automatically, so the product is usable out of the box like a commercial emulator.
+/// First-run provisioning. PICXY ships a complete offline engine bundle inside the product
+/// (<c>app\engine\</c>: Android Emulator, ADB platform-tools, Android 14 system image), so the
+/// normal path installs everything from the local copy — no internet connection is needed and
+/// the product works the moment the folder is extracted.
 ///
-/// The user can cancel at any time; nothing is downloaded twice and every archive is verified
-/// (SHA-1 against Google's manifest) before extraction. A marker file prevents repeated attempts.
+/// Only if the bundle is absent (for example a slimmed-down build) does PICXY fall back to
+/// downloading the official packages from dl.google.com, with SHA-1 verification.
 /// </summary>
 public sealed class FirstRunProvisioner
 {
@@ -33,6 +34,9 @@ public sealed class FirstRunProvisioner
         || !_services.Engine.IsAdbInstalled
         || DefaultImages.Any(v => !_services.Engine.IsSystemImageInstalled(v.SystemImagePackage));
 
+    /// <summary>True when the app can provision itself from the shipped bundle without any download.</summary>
+    public bool HasOfflineBundle => _services.Bundle.IsAvailable;
+
     /// <summary>
     /// Runs the full provisioning sequence and reports progress lines + 0-100 percentage.
     /// Returns true when the engine, ADB and the default system image are all present afterwards.
@@ -43,6 +47,27 @@ public sealed class FirstRunProvisioner
 
         try
         {
+            // ── 1. Local bundle first: everything is already on disk ────────────────
+            if (_services.Bundle.IsAvailable && NeedsProvisioning)
+            {
+                Report("Installing the Android engine from the bundled copy…", 3);
+                var ok = await _services.Bundle.InstallAsync(progress, ct).ConfigureAwait(false);
+                if (ok && !NeedsProvisioning)
+                {
+                    try { File.WriteAllText(_markerFile, "offline-bundle"); } catch { /* best-effort */ }
+                    Report("Engine ready (installed from the bundled copy — nothing was downloaded).", 100);
+                    _services.Logger.Info("Provisioning", "Provisioned from the offline bundle: emulator, ADB and Android 14 image.");
+                    return true;
+                }
+                _services.Logger.Warn("Provisioning", "The offline bundle did not complete; falling back to downloading.");
+            }
+            if (!NeedsProvisioning)
+            {
+                Report("Engine already installed.", 100);
+                return true;
+            }
+
+            // ── 2. Fallback: download from Google (only when there is no bundle) ────
             if (!_services.Engine.IsEmulatorInstalled)
             {
                 Report("Downloading the Android Emulator (~450 MB)…", 2);
@@ -80,9 +105,9 @@ public sealed class FirstRunProvisioner
                 index++;
             }
 
-            try { File.WriteAllText(_markerFile, "1"); } catch { /* marker is best-effort */ }
+            try { File.WriteAllText(_markerFile, "downloaded"); } catch { /* marker is best-effort */ }
             Report("Engine ready.", 100);
-            _services.Logger.Info("Provisioning", "First-run provisioning completed: emulator, ADB and default Android 14 image are installed.");
+            _services.Logger.Info("Provisioning", "Provisioning completed by downloading: emulator, ADB and the Android 14 image are installed.");
             return true;
         }
         catch (OperationCanceledException)
