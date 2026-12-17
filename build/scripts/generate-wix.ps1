@@ -102,6 +102,7 @@ $sb = New-Object System.Text.StringBuilder
 function Add([string]$line) { $null = $sb.AppendLine($line) }
 
 $removeRefs = New-Object System.Collections.Generic.List[string]
+$fileRefs = New-Object System.Collections.Generic.List[string]
 
 function Write-Node($node, [int]$indent) {
     $pad = ' ' * $indent
@@ -109,6 +110,9 @@ function Write-Node($node, [int]$indent) {
         $id = $script:componentId
         $script:componentId++
         Add-Tree ($pad + ('<Component Id="cmp{0:D4}" Guid="{1}">' -f $id, (Get-StableGuid $file.Relative)))
+        # Components nested in the Directory tree still have to be referenced by a Feature
+        # (ICE21), so collect their ids for the ComponentRef block below.
+        $script:fileRefs.Add(('cmp{0:D4}' -f $id))
         # Per-user installs key each component on an HKCU registry value (WiX ICE38).
         Add-Tree ($pad + ('  <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="cmp{0:D4}" Type="integer" Value="1" KeyPath="yes" />' -f $id))
         Add-Tree ($pad + ('  <File Id="fil{0:D4}" Source="{1}" />' -f $script:fileIndex, (Escape-Xml $file.Path)))
@@ -147,6 +151,7 @@ function Get-NodePath([string]$id) { return $script:pathById[$id] }
 
 $script:removeIndex = 0
 $script:removeRefs = $removeRefs
+$script:fileRefs = $fileRefs
 Write-Node $rootNode 12
 
 Add '<?xml version="1.0" encoding="UTF-8"?>'
@@ -215,6 +220,7 @@ Add '      <ComponentRef Id="StartMenuShortcut" />'
 Add '      <ComponentRef Id="DesktopShortcut" />'
 Add '      <ComponentRef Id="InstallFolder" />'
 Add '      <ComponentRef Id="ProgramsFolder" />'
+foreach ($id in $fileRefs) { Add "      <ComponentRef Id=`"$id`" />" }
 foreach ($id in $removeRefs) { Add "      <ComponentRef Id=`"$id`" />" }
 Add '    </Feature>'
 Add ''
