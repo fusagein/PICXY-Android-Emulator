@@ -13,7 +13,13 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
-    <EnableMsixTooling>false</EnableMsixTooling>
+    <!-- MUST stay true even though the app ships unpackaged (WindowsPackageType=None).
+         With false, `dotnet publish` skips the app's own resource index (PICXY.Emulator.pri)
+         and the compiled XAML (.xbf) files: the publish succeeds but the app then dies at
+         startup with a native stowed exception (0xC000027B in Microsoft.UI.Xaml.dll) and no
+         window. Verified on Windows: EnableMsixTooling=true + WindowsPackageType=None is the
+         supported combination for self-contained unpackaged WinUI 3 publish. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
     <DefaultLanguage>en-US</DefaultLanguage>
     <!-- The XAML compiler would otherwise emit its own Program.Main (App.g.i.cs); Program.cs owns
          startup so that any failure is logged and shown instead of failing silently. -->

@@ -150,6 +150,19 @@ $quickStart = @(
 )
 Set-Content -Path (Join-Path $appOut 'README.txt') -Value $quickStart -Encoding ASCII
 
+# ── Ship-blocking guard: the app's own resource index and compiled XAML must be present ──
+# Without PICXY.Emulator.pri and the .xbf files a WinUI 3 app builds and publishes fine but
+# dies at startup with a native stowed exception (0xC000027B) - no window, no message.
+$priFiles = @(Get-ChildItem $appInner -File -Filter '*.pri' | Where-Object { $_.Name -ne 'Microsoft.UI.pri' -and $_.Name -notlike 'Microsoft.Windows*' })
+$xbfFiles = @(Get-ChildItem $appInner -Recurse -File -Filter '*.xbf')
+Write-Host ("Resource index: " + (($priFiles | ForEach-Object { $_.Name }) -join ', ') + "  |  compiled XAML: " + $xbfFiles.Count + " .xbf files")
+if ($priFiles.Count -eq 0) {
+    throw "The application resource index (.pri) is missing from $appInner. The app would crash at startup. Check that EnableMsixTooling is true in PICXY.App.csproj."
+}
+if ($xbfFiles.Count -eq 0) {
+    throw "No compiled XAML (.xbf) files were published to $appInner. Check that EnableMsixTooling is true in PICXY.App.csproj."
+}
+
 Write-Host ("Portable output: " + (Get-ChildItem $appOut -Recurse -File | Measure-Object).Count + " files, " + [math]::Round(((Get-ChildItem $appOut -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1) + " MB")
 
 # ── 5. Summary ────────────────────────────────────────────────────────────────

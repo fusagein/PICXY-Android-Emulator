@@ -150,6 +150,37 @@ jobs:
         shell: pwsh
         run: ./build/scripts/generate-wix.ps1 -Version 0.1.0 -SourceDir artifacts/app -OutputFile installer/wix/PICXY.generated.wxs
 
+      - name: Launch smoke test (PICXY.exe must stay alive)
+        shell: pwsh
+        run: |
+          # A WinUI 3 app can publish "successfully" yet die at startup with a native stowed
+          # exception (0xC000027B) when its resource index (.pri) is missing. The only reliable
+          # proof is to start the shipped launcher and watch it.
+          $crashLog = Join-Path $env:LOCALAPPDATA 'PICXY\Emulator\logs\startup-crash.log'
+          Remove-Item $crashLog -ErrorAction SilentlyContinue
+          $before = @(Get-Process 'PICXY.Emulator' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+
+          $launcher = Start-Process -FilePath (Resolve-Path 'artifacts/app/PICXY.exe') -PassThru
+          Start-Sleep -Seconds 25
+
+          $apps = @(Get-Process 'PICXY.Emulator' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id })
+          $log = if (Test-Path $crashLog) { Get-Content $crashLog -Raw } else { '' }
+          Write-Host ("PICXY.Emulator processes alive: " + $apps.Count)
+          if ($log) { Write-Host "--- startup-crash.log ---"; Write-Host $log }
+
+          if ($apps.Count -eq 0) {
+            throw "PICXY.Emulator.exe did not stay alive for 25 seconds - the shipped build would not open a window."
+          }
+
+          # Confirm a real top-level window exists (not just a live process).
+          Start-Sleep -Seconds 5
+          $windows = @($apps | ForEach-Object { $_.MainWindowTitle } | Where-Object { $_ })
+          Write-Host ("Window titles: " + ($windows -join ' | '))
+          if ($windows.Count -eq 0) { throw 'PICXY.Emulator.exe is running but created no top-level window.' }
+
+          $apps | Stop-Process -Force -ErrorAction SilentlyContinue
+          $launcher | Stop-Process -Force -ErrorAction SilentlyContinue
+
       - name: Build MSI installer
         shell: pwsh
         run: ./build/scripts/make-installer.ps1 -Version 0.1.0
