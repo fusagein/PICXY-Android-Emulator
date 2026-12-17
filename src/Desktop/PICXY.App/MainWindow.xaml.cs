@@ -48,7 +48,8 @@ public sealed partial class MainWindow : Window
         _services.Instances.InstancesChanged += () => DispatcherQueue.TryEnqueue(RefreshShellIndicators);
         _services.Instances.BootProgress += message => DispatcherQueue.TryEnqueue(() => StatusBarText.Text = message);
 
-        Loaded += OnLoaded;
+        // WinUI 3 Window has no Loaded event; the root Grid does.
+        RootGrid.Loaded += OnLoaded;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
