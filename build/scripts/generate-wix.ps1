@@ -94,6 +94,8 @@ foreach ($file in ($allFiles | Sort-Object FullName)) {
 
 # ── Directory elements for the collected folders, nested recursively ─────────
 $dirTree = New-Object System.Collections.Generic.List[string]
+$removeRefs = New-Object System.Collections.Generic.List[string]
+$script:removeIndex = 0
 function Add-DirNodes([string]$parent, [int]$indent) {
     $prefix = $parent + '/'
     $children = $dirOrder | Where-Object {
@@ -103,25 +105,22 @@ function Add-DirNodes([string]$parent, [int]$indent) {
         $name = ($child -split '/')[-1]
         $pad = ' ' * $indent
         $dirTree.Add("$pad<Directory Id=`"$($dirIds[$child])`" Name=`"$name`">")
+        # Per-user folders must be removed on uninstall (ICE64). The component has to live
+        # inside its Directory element - a Component/@Directory attribute on a component that
+        # is nested under a DirectoryRef is rejected by candle (CNDL0062).
+        $n = $script:removeIndex
+        $pad2 = ' ' * ($indent + 2)
+        $dirTree.Add("$pad2<Component Id=`"rmdir$n`" Guid=`"$(Get-StableGuid ('folder/' + $child))`">")
+        $dirTree.Add("$pad2  <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"rmdir$n`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />")
+        $dirTree.Add("$pad2  <RemoveFolder Id=`"rmf$n`" On=`"uninstall`" />")
+        $dirTree.Add("$pad2</Component>")
+        $removeRefs.Add("      <ComponentRef Id=`"rmdir$n`" />")
+        $script:removeIndex++
         Add-DirNodes $child ($indent + 2)
         $dirTree.Add("$pad</Directory>")
     }
 }
 Add-DirNodes '' 12
-
-# ── RemoveFolder components (ICE64: per-user folders must be removed at uninstall) ──
-$removeComponents = New-Object System.Collections.Generic.List[string]
-$removeRefs = New-Object System.Collections.Generic.List[string]
-$r = 0
-foreach ($dir in ($dirOrder | Sort-Object { ($_ -split '/').Count }, { $_ })) {
-    $id = $dirIds[$dir]
-    $removeComponents.Add("      <Component Id=`"rmdir$r`" Guid=`"$(Get-StableGuid ('folder/' + $dir))`" Directory=`"$id`">")
-    $removeComponents.Add("        <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"rmdir$r`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />")
-    $removeComponents.Add("        <RemoveFolder Id=`"rmf$r`" On=`"uninstall`" />")
-    $removeComponents.Add('      </Component>')
-    $removeRefs.Add("      <ComponentRef Id=`"rmdir$r`" />")
-    $r++
-}
 
 $sb = New-Object System.Text.StringBuilder
 function Add([string]$line) { $null = $sb.AppendLine($line) }
@@ -175,7 +174,6 @@ Add ("      <Component Id=`"InstallFolder`" Guid=`"$(Get-StableGuid 'folder/inst
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="InstallFolder" Type="integer" Value="1" KeyPath="yes" />'
 Add '        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />'
 Add '      </Component>'
-foreach ($line in $removeComponents) { Add $line }
 Add '    </DirectoryRef>'
 Add ''
 Add '    <DirectoryRef Id="ProgramsFolder">'
