@@ -1,0 +1,91 @@
+<UserControl
+    x:Class="PICXY.App.Views.DiagnosticsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="32,0,32,24">
+        <StackPanel Spacing="16" MaxWidth="1100" HorizontalAlignment="Left">
+
+            <!-- Engine installer -->
+            <Border Style="{StaticResource PicxyCardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Emulator engine" Style="{StaticResource PicxySectionHeaderStyle}" />
+                    <TextBlock Text="PICXY downloads the official Android Emulator, ADB platform-tools and Android system images directly from dl.google.com. Emulator archives are verified against the SHA-1 published in Google's repository manifest before extraction. Nothing is bundled or redistributed by PICXY."
+                               Style="{StaticResource PicxyBodyText}" />
+
+                    <Grid ColumnSpacing="12" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock x:Name="EmulatorStatusText" Grid.Row="0" Grid.Column="0" Text="Emulator: checking…" Style="{StaticResource PicxyBodyText}" />
+                        <TextBlock x:Name="AdbStatusText" Grid.Row="0" Grid.Column="1" Text="ADB: checking…" Style="{StaticResource PicxyBodyText}" />
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="InstallEngineButton" Content="Install emulator engine" Style="{StaticResource PicxyPrimaryButtonStyle}" Click="OnInstallEngineClick" />
+                            <Button x:Name="InstallAdbButton" Content="Install ADB platform-tools" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnInstallAdbClick" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Border x:Name="ProgressBox" Style="{StaticResource PicxyCardInnerStyle}" Visibility="Collapsed">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="ProgressStageText" Text="" Style="{StaticResource PicxyBodyText}" />
+                            <ProgressBar x:Name="DownloadBar" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource PicxyWhitePrimaryBrush}" Background="{StaticResource PicxyInnerBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- System images -->
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Android system images" Style="{StaticResource PicxySubtitleText}" Margin="0,8,0,0" />
+                        <StackPanel x:Name="ImagesPanel" Spacing="8" />
+                    </StackPanel>
+
+                    <TextBlock x:Name="EngineLogText" Text="" Style="{StaticResource PicxyCaptionText}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Hardware -->
+            <Border Style="{StaticResource PicxyCardStyle}">
+                <StackPanel Spacing="12">
+                    <Grid>
+                        <TextBlock Text="Hardware &amp; virtualization" Style="{StaticResource PicxySectionHeaderStyle}" />
+                        <Button Content="Re-detect" Style="{StaticResource PicxyGhostButtonStyle}" HorizontalAlignment="Right" Click="OnRedetectClick" />
+                    </Grid>
+                    <StackPanel x:Name="HardwarePanel" Spacing="6" />
+                </StackPanel>
+            </Border>
+
+            <!-- Log viewer -->
+            <Border Style="{StaticResource PicxyCardStyle}">
+                <StackPanel Spacing="12">
+                    <Grid>
+                        <TextBlock Text="Log viewer" Style="{StaticResource PicxySectionHeaderStyle}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <Button Content="Refresh" Style="{StaticResource PicxyGhostButtonStyle}" Click="OnRefreshLogClick" />
+                            <Button Content="Open log folder" Style="{StaticResource PicxyGhostButtonStyle}" Click="OnOpenLogFolderClick" />
+                            <Button Content="Copy error report" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnCopyReportClick" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                             FontFamily="{StaticResource PicxyFontFamilyMono}" FontSize="11.5" Height="260"
+                             Background="{StaticResource PicxyInnerBrush}" Foreground="{StaticResource PicxyWhiteSecondaryBrush}"
+                             BorderBrush="{StaticResource PicxyHairlineBrush}" BorderThickness="1" CornerRadius="6" />
+                    <TextBlock x:Name="LogPathText" Text="" Style="{StaticResource PicxyCaptionText}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Troubleshooting -->
+            <Border Style="{StaticResource PicxyCardStyle}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Troubleshooting assistant" Style="{StaticResource PicxySectionHeaderStyle}" />
+                    <StackPanel x:Name="TroubleshootPanel" Spacing="8" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

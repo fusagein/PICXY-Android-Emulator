@@ -1,0 +1,266 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using PICXY.Core.Abstractions;
+using PICXY.Core.Models;
+
+namespace PICXY.EmulatorManager;
+
+public sealed record EmulatorLaunchResult(bool Success, int? ProcessId, string CommandLine, string? Error);
+
+/// <summary>Raised when an emulator process exits (status is the x64 exit code, or null when killed by PICXY).</summary>
+public sealed record EmulatorExitInfo(Guid InstanceId, int? ExitCode, DateTimeOffset ExitedUtc, string? LastOutputLine);
+
+/// <summary>
+/// Owns the lifecycle of <c>emulator.exe</c> child processes: one process per instance, no shared
+/// state, environment isolated per instance (<c>ANDROID_SDK_ROOT</c>, <c>ANDROID_AVD_HOME</c>,
+/// <c>ANDROID_USER_HOME</c>). Output is captured line-by-line for the diagnostics log viewer.
+/// </summary>
+public sealed class EmulatorProcessManager : IDisposable
+{
+    private sealed class RunningProcess
+    {
+        public required Process Process { get; init; }
+        public required Instance Instance { get; init; }
+        public required StringBuilder OutputTail { get; init; }
+        public required List<string> Args { get; init; }
+        public bool StopRequested { get; set; }
+    }
+
+    private readonly ConcurrentDictionary<Guid, RunningProcess> _running = new();
+    private readonly IAppLogger _logger;
+    private readonly string _sdkRoot;
+
+    /// <summary>Last 400 log lines emitted by each running instance, keyed by instance id.</summary>
+    private readonly ConcurrentDictionary<Guid, LinkedList<string>> _output = new();
+
+    public event Action<Guid, string>? OutputReceived;
+    public event Action<EmulatorExitInfo>? ProcessExited;
+
+    public EmulatorProcessManager(string sdkRoot, IAppLogger logger)
+    {
+        _sdkRoot = sdkRoot;
+        _logger = logger;
+    }
+
+    public bool IsRunning(Guid instanceId) => _running.ContainsKey(instanceId);
+    public int RunningCount => _running.Count;
+
+    public IReadOnlyList<string> GetOutputTail(Guid instanceId) =>
+        _output.TryGetValue(instanceId, out var list) ? list.ToList() : [];
+
+    public List<string> BuildArguments(Instance instance, bool forSnapshotLoad = false)
+    {
+        var avdName = AvdConfigWriter.AvdName(instance);
+        var args = new List<string>
+        {
+            "-avd", avdName,
+            "-no-boot-anim",
+            "-netdelay", "none",
+            "-netspeed", "full",
+            "-gpu", instance.GpuMode switch
+            {
+                GpuMode.Host => "host",
+                GpuMode.AngleIndirect => "angle_indirect",
+                GpuMode.AngleD3D11 => "angle_indirect",
+                GpuMode.SwiftShader => "swiftshader_indirect",
+                _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader_indirect"
+            }
+        };
+
+        // RAM and cores are normally read from config.ini; pass them explicitly so the running process
+        // matches what the user configured even if config.ini is stale.
+        args.Add("-memory"); args.Add(instance.RamMegabytes.ToString());
+        args.Add("-cores"); args.Add(instance.CpuCores.ToString());
+
+        // Fixed console/ADB port per instance: console = AdbPort - 1 (5554), ADB = AdbPort (5555).
+        // This makes the adb serial (emulator-5554) deterministic for every PCIXY instance.
+        args.Add("-port"); args.Add((instance.AdbPort - 1).ToString());
+
+        args.Add("-accel");
+        args.Add(instance.UseHardwareAcceleration ? "on" : "off");
+
+        // Snapshots: quick boot loads `default_boot` and saves it again on a clean exit. When quick
+        // boot is disabled we disable snapshots entirely so every start is a true cold boot.
+        if (!instance.QuickBoot || instance.ColdBootOnExit)
+            args.Add("-no-snapshot");
+        else if (forSnapshotLoad)
+        {
+            args.Add("-snapshot");
+            args.Add("default_boot");
+        }
+
+        if (instance.HeadlessStart)
+            args.Add("-no-window");
+
+        if (!instance.EnableAudio)
+            args.Add("-no-audio");
+
+        if (!instance.EnableWifi)
+        {
+            args.Add("-feature");
+            args.Add("-Wifi");
+        }
+
+        // Note: FPS limiting is enforced guest-side by the display refresh rate configured in the AVD
+        // config and host-side by the renderer's vsync; the emulator has no dedicated fps flag.
+        return args;
+    }
+
+    public async Task<EmulatorLaunchResult> StartAsync(Instance instance, string emulatorExe, bool forSnapshotLoad = false, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        if (_running.ContainsKey(instance.Id))
+            return new EmulatorLaunchResult(false, null, string.Empty, "An emulator process is already running for this instance.");
+        if (!File.Exists(emulatorExe))
+            return new EmulatorLaunchResult(false, null, string.Empty, $"Android Emulator binary not found at {emulatorExe}. Install the engine from Diagnostics first.");
+
+        var args = BuildArguments(instance, forSnapshotLoad);
+        var commandLine = $"{Quote(emulatorExe)} {string.Join(' ', args.Select(Quote))}";
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = emulatorExe,
+            WorkingDirectory = Path.GetDirectoryName(emulatorExe) ?? _sdkRoot,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = false
+        };
+        foreach (var arg in args) startInfo.ArgumentList.Add(arg);
+
+        // Isolated per-instance environment.
+        startInfo.Environment["ANDROID_SDK_ROOT"] = _sdkRoot;
+        startInfo.Environment["ANDROID_HOME"] = _sdkRoot;
+        startInfo.Environment["ANDROID_AVD_HOME"] = Path.Combine(_sdkRoot, "avd");
+        startInfo.Environment["ANDROID_USER_HOME"] = Path.Combine(_sdkRoot, "avd");
+
+        try
+        {
+            var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+            var entry = new RunningProcess
+            {
+                Process = process,
+                Instance = instance,
+                OutputTail = new StringBuilder(),
+                Args = args
+            };
+
+            process.OutputDataReceived += (_, e) => HandleOutput(instance.Id, e.Data);
+            process.ErrorDataReceived += (_, e) => HandleOutput(instance.Id, e.Data);
+            process.Exited += (_, _) => HandleExit(entry);
+
+            // Drain stdout/stderr concurrently so the child never blocks on a full pipe.
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                        HandleOutput(instance.Id, line);
+                }
+                catch { /* process closed */ }
+            }, ct);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+                        HandleOutput(instance.Id, line);
+                }
+                catch { /* process closed */ }
+            }, ct);
+
+            if (!process.Start())
+                return new EmulatorLaunchResult(false, null, commandLine, "The operating system refused to start the emulator process.");
+
+            _running[instance.Id] = entry;
+            _output[instance.Id] = new LinkedList<string>();
+            _logger.Info("Emulator", $"Started instance {instance.Name} ({instance.Id:N}) pid={process.Id}: {commandLine}");
+            return new EmulatorLaunchResult(true, process.Id, commandLine, null);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Emulator", $"Failed to start emulator for {instance.Name}", ex);
+            return new EmulatorLaunchResult(false, null, commandLine, ex.Message);
+        }
+    }
+
+    /// <summary>Sends the emulator console <c>kill</c> command (clean shutdown, saves snapshot when quick boot is on).</summary>
+    public async Task<bool> StopAsync(Guid instanceId, TimeSpan gracefulTimeout, CancellationToken ct = default)
+    {
+        if (!_running.TryGetValue(instanceId, out var entry)) return false;
+        entry.StopRequested = true;
+
+        try
+        {
+            // The Android Emulator listens for "kill" on its console TCP port (5554 + index) but the
+            // supported, auth-free way to request a clean shutdown from a host process is
+            // "adb -s emulator-<port> emu kill", issued by the caller through AdbClient.
+            entry.Process.CloseMainWindow();
+        }
+        catch { /* the emulator has no main window when started headless */ }
+
+        var exited = await WaitForExitAsync(entry.Process, gracefulTimeout, ct).ConfigureAwait(false);
+        if (!exited)
+        {
+            _logger.Warn("Emulator", $"Instance {instanceId:N} did not exit within {gracefulTimeout.TotalSeconds:F0}s; terminating the process tree.");
+            try { entry.Process.Kill(entireProcessTree: true); } catch (Exception ex) { _logger.Warn("Emulator", $"Kill failed: {ex.Message}"); }
+            await WaitForExitAsync(entry.Process, TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        }
+        return true;
+    }
+
+    private static async Task<bool> WaitForExitAsync(Process process, TimeSpan timeout, CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(timeout);
+            await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch { return true; }
+    }
+
+    private void HandleOutput(Guid instanceId, string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        if (_output.TryGetValue(instanceId, out var list))
+        {
+            lock (list)
+            {
+                list.AddLast(line);
+                while (list.Count > 400) list.RemoveFirst();
+            }
+        }
+        OutputReceived?.Invoke(instanceId, line);
+    }
+
+    private void HandleExit(RunningProcess entry)
+    {
+        int? code = null;
+        try { code = entry.Process.ExitCode; } catch { }
+        _running.TryRemove(entry.Instance.Id, out _);
+        var last = string.Empty;
+        if (_output.TryGetValue(entry.Instance.Id, out var list))
+        {
+            lock (list) { last = list.Last?.Value ?? string.Empty; }
+        }
+        _logger.Info("Emulator", $"Instance {entry.Instance.Name} exited (code={(code?.ToString() ?? "n/a")}, stopRequested={entry.StopRequested}).");
+        ProcessExited?.Invoke(new EmulatorExitInfo(entry.Instance.Id, entry.StopRequested ? null : code, DateTimeOffset.UtcNow, last));
+        entry.Process.Dispose();
+    }
+
+    private static string Quote(string value) => value.Contains(' ') ? $"\"{value}\"" : value;
+
+    public void Dispose()
+    {
+        foreach (var entry in _running.Values)
+        {
+            try { if (!entry.Process.HasExited) entry.Process.Kill(entireProcessTree: true); } catch { /* best effort */ }
+            try { entry.Process.Dispose(); } catch { }
+        }
+        _running.Clear();
+    }
+}

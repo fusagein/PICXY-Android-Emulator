@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PICXY.Monitoring</RootNamespace>
+    <AssemblyName>PICXY.Monitoring</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\PICXY.Core\PICXY.Core.csproj" />
+    <ProjectReference Include="..\PICXY.ADB\PICXY.ADB.csproj" />
+  </ItemGroup>
+</Project>

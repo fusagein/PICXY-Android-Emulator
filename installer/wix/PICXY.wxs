@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    PICXY Android Emulator — WiX v3 installer source.
+
+    The recommended build path is:
+        build/scripts/build-all.ps1
+        build/scripts/generate-wix.ps1
+        candle installer/wix/PICXY.generated.wxs -o build/wix/PICXY.wixobj
+        light  build/wix/PICXY.wixobj -ext WixUIExtension -cultures:en-us -o PICXY-Android-Emulator-Setup-x64.msi
+
+    This hand-written file is kept as the canonical, readable definition of the
+    product identity, install scope and uninstall behaviour (used when the
+    generated file is not present, e.g. for a minimal smoke install).
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="{7C1B2C4E-9D3A-4F6B-8A21-5E0D3C9B7F10}"
+           Name="PICXY Android Emulator"
+           Language="1033"
+           Version="$(var.Version)"
+           Manufacturer="PICXY STUDIO"
+           UpgradeCode="{B4E8F1A2-3C5D-4E7F-9A0B-1C2D3E4F5A6B}">
+
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64"
+             Description="PICXY Android Emulator — native Windows Android emulator"
+             Comments="Installs the PICXY desktop application, native tools and the engine layout." />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of PICXY Android Emulator is already installed." />
+
+    <Property Id="ARPPRODUCTICON" Value="PicxyIcon" />
+    <Icon Id="PicxyIcon" SourceFile="assets\branding\picxy.ico" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="PICXY">
+          <Directory Id="INSTALLFOLDER" Name="Android Emulator" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="PICXY Android Emulator" />
+      </Directory>
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcut" Guid="*">
+        <Shortcut Id="StartMenuShortcut" Name="PICXY Android Emulator"
+                  Description="Native Windows Android emulator"
+                  Target="[INSTALLFOLDER]PICXY.Emulator.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="*">
+        <Shortcut Id="DesktopShortcut" Name="PICXY Android Emulator"
+                  Target="[INSTALLFOLDER]PICXY.Emulator.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Uninstaller: the MSI removes every file it installed and the Start Menu folder.
+         Instances and logs live in %LOCALAPPDATA%\PICXY\Emulator and are intentionally
+         kept, because deleting user devices and Android images without asking would be
+         destructive. The in-app "Reset PICXY data" action (Diagnostics) removes them on request. -->
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="EngineLayout" Guid="*" >
+        <CreateFolder />
+        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainFeature" Title="PICXY Android Emulator" Level="1">
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="EngineLayout" />
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="ToolFiles" />
+    </Feature>
+
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <UIRef Id="WixUI_InstallDir" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+  </Product>
+</Wix>

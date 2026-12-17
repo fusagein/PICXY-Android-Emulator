@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["picxy-system", "picxy-monitor", "picxy-security"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["PICXY STUDIO"]
+repository = "https://github.com/fusagein/PICXY-Android-Emulator"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

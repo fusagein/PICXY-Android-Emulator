@@ -1,0 +1,10 @@
+[package]
+name = "picxy-security"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PICXY security helpers — SHA-256 file digests, manifest verification and Authenticode status."
+
+[[bin]]
+name = "picxy-security"
+path = "src/main.rs"

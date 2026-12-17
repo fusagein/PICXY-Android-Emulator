@@ -1,0 +1,83 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <FontFamily x:Key="PicxyFontFamily">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <FontFamily x:Key="PicxyFontFamilyText">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <FontFamily x:Key="PicxyFontFamilyMono">Cascadia Mono, Consolas</FontFamily>
+
+    <x:Double x:Key="PicxyFontSizeDisplay">28</x:Double>
+    <x:Double x:Key="PicxyFontSizeTitle">20</x:Double>
+    <x:Double x:Key="PicxyFontSizeSubtitle">15</x:Double>
+    <x:Double x:Key="PicxyFontSizeBody">13</x:Double>
+    <x:Double x:Key="PicxyFontSizeCaption">11.5</x:Double>
+    <x:Double x:Key="PicxyFontSizeMetric">30</x:Double>
+
+    <!-- Spacing tokens -->
+    <x:Double x:Key="PicxySpaceXs">4</x:Double>
+    <x:Double x:Key="PicxySpaceSm">8</x:Double>
+    <x:Double x:Key="PicxySpaceMd">12</x:Double>
+    <x:Double x:Key="PicxySpaceLg">16</x:Double>
+    <x:Double x:Key="PicxySpaceXl">24</x:Double>
+    <x:Double x:Key="PicxySpaceXxl">32</x:Double>
+
+    <!-- Corner radius tokens (restrained) -->
+    <CornerRadius x:Key="PicxyRadiusSm">4</CornerRadius>
+    <CornerRadius x:Key="PicxyRadiusMd">6</CornerRadius>
+    <CornerRadius x:Key="PicxyRadiusLg">8</CornerRadius>
+
+    <!-- Text styles -->
+    <Style x:Key="PicxyDisplayText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource PicxyFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource PicxyFontSizeDisplay}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource PicxyWhitePrimaryBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="PicxyTitleText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource PicxyFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource PicxyFontSizeTitle}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource PicxyWhitePrimaryBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="PicxySubtitleText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource PicxyFontFamilyText}" />
+        <Setter Property="FontSize" Value="{StaticResource PicxyFontSizeSubtitle}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource PicxyWhitePrimaryBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="PicxyBodyText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource PicxyFontFamilyText}" />
+        <Setter Property="FontSize" Value="{StaticResource PicxyFontSizeBody}" />
+        <Setter Property="Foreground" Value="{StaticResource PicxyWhiteSecondaryBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="PicxyCaptionText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource PicxyFontFamilyText}" />
+        <Setter Property="FontSize" Value="{StaticResource PicxyFontSizeCaption}" />
+        <Setter Property="Foreground" Value="{StaticResource PicxySubtleBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="PicxyMetricText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource PicxyFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource PicxyFontSizeMetric}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource PicxyWhitePrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="PicxyMonoText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource PicxyFontFamilyMono}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{StaticResource PicxyWhiteSecondaryBrush}" />
+        <Setter Property="IsTextSelectionEnabled" Value="True" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+</ResourceDictionary>

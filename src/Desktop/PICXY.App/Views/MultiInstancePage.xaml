@@ -1,0 +1,43 @@
+<UserControl
+    x:Class="PICXY.App.Views.MultiInstancePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="32,0,32,24">
+        <StackPanel Spacing="16" MaxWidth="1100" HorizontalAlignment="Left">
+
+            <!-- Batch actions -->
+            <Border Style="{StaticResource PicxyCardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Batch control" Style="{StaticResource PicxySectionHeaderStyle}" />
+                    <TextBlock Text="Every instance runs in its own process with its own AVD directory, storage, snapshots and ADB port, so instances never share state. Check the ones you want to control together."
+                               Style="{StaticResource PicxyBodyText}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Start selected" Style="{StaticResource PicxyPrimaryButtonStyle}" Click="OnStartSelectedClick" />
+                        <Button Content="Stop selected" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnStopSelectedClick" />
+                        <Button Content="Start all" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnStartAllClick" />
+                        <Button Content="Stop all" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnStopAllClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="BatchStatusText" Text="" Style="{StaticResource PicxyCaptionText}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Instance cards -->
+            <StackPanel x:Name="InstancePanel" Spacing="10" />
+
+            <!-- Snapshots -->
+            <Border Style="{StaticResource PicxyCardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Snapshots" Style="{StaticResource PicxySectionHeaderStyle}" />
+                    <TextBlock Text="Quick boot stores a snapshot named 'default_boot' inside the instance's AVD directory. The list below shows the snapshot files that currently exist on disk for the selected device."
+                               Style="{StaticResource PicxyBodyText}" />
+                    <ComboBox x:Name="SnapshotDeviceBox" Style="{StaticResource PicxyComboBoxStyle}" HorizontalAlignment="Stretch" SelectionChanged="OnSnapshotDeviceChanged" />
+                    <StackPanel x:Name="SnapshotPanel" Spacing="6" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Open snapshot folder" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnOpenSnapshotFolderClick" />
+                        <Button Content="Delete all snapshots" Style="{StaticResource PicxyDangerButtonStyle}" Click="OnDeleteSnapshotsClick" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

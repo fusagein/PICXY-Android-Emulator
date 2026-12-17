@@ -1,0 +1,39 @@
+<UserControl
+    x:Class="PICXY.App.Views.DevicesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Padding="32,0,32,24" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Toolbar -->
+        <Grid Grid.Row="0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Content="Create device" Style="{StaticResource PicxyPrimaryButtonStyle}" Click="OnCreateClick" />
+            <TextBox Grid.Column="1" x:Name="SearchBox" PlaceholderText="Search devices…" Style="{StaticResource PicxyTextBoxStyle}"
+                     TextChanged="OnSearchChanged" MaxWidth="360" HorizontalAlignment="Left" />
+            <Button Grid.Column="2" Content="Import device…" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnImportClick" />
+        </Grid>
+
+        <!-- Empty state -->
+        <Border Grid.Row="1" x:Name="EmptyState" Style="{StaticResource PicxyCardStyle}" VerticalAlignment="Center" Padding="32">
+            <StackPanel Spacing="10" HorizontalAlignment="Center">
+                <FontIcon Glyph="&#xE7F8;" FontSize="34" Foreground="{StaticResource PicxySubtleBrush}" HorizontalAlignment="Center" />
+                <TextBlock Text="No devices yet" Style="{StaticResource PicxyTitleText}" HorizontalAlignment="Center" />
+                <TextBlock Text="Create an Android device to start an emulator instance." Style="{StaticResource PicxyBodyText}" HorizontalAlignment="Center" />
+                <Button Content="Create device" Style="{StaticResource PicxyPrimaryButtonStyle}" HorizontalAlignment="Center" Click="OnCreateClick" />
+            </StackPanel>
+        </Border>
+
+        <!-- Device list -->
+        <ScrollViewer Grid.Row="1" x:Name="ListScroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+            <StackPanel x:Name="DeviceList" Spacing="12" />
+        </ScrollViewer>
+    </Grid>
+</UserControl>

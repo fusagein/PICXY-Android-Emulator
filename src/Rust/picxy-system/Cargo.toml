@@ -1,0 +1,10 @@
+[package]
+name = "picxy-system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PICXY hardware probe — emits a JSON snapshot of CPU, RAM, OS and virtualization support."
+
+[[bin]]
+name = "picxy-system"
+path = "src/main.rs"

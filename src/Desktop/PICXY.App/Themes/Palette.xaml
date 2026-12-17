@@ -1,0 +1,123 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ══════════════════════════════════════════════════════════════════════
+         PICXY OFFICIAL PALETTE — the ONLY colors permitted in the application.
+         Opacity variations are expressed as #AARRGGBB over these exact colors.
+         ══════════════════════════════════════════════════════════════════════ -->
+
+    <Color x:Key="PicxyColorBackground">#FF080808</Color>
+    <Color x:Key="PicxyColorBackgroundSecondary">#FF151515</Color>
+    <Color x:Key="PicxyColorCard">#FF1B1B1B</Color>
+    <Color x:Key="PicxyColorInner">#FF202020</Color>
+    <Color x:Key="PicxyColorWhitePrimary">#FFF4F4F0</Color>
+    <Color x:Key="PicxyColorWhiteSecondary">#FFEDEDE8</Color>
+    <Color x:Key="PicxyColorWhiteSoft">#FFE3E3DC</Color>
+
+    <!-- Opacity variations (approved colors only) -->
+    <Color x:Key="PicxyColorHairline">#1AF4F4F0</Color>       <!-- 10% primary white  : separators -->
+    <Color x:Key="PicxyColorHover">#14F4F4F0</Color>          <!-- 8%  primary white  : hover overlay -->
+    <Color x:Key="PicxyColorPressed">#22F4F4F0</Color>        <!-- 13% primary white  : pressed overlay -->
+    <Color x:Key="PicxyColorDisabled">#66E3E3DC</Color>       <!-- 40% soft white     : disabled text -->
+    <Color x:Key="PicxyColorSubtle">#99E3E3DC</Color>         <!-- 60% soft white     : secondary text -->
+
+    <SolidColorBrush x:Key="PicxyBackgroundBrush" Color="{StaticResource PicxyColorBackground}" />
+    <SolidColorBrush x:Key="PicxyBackgroundSecondaryBrush" Color="{StaticResource PicxyColorBackgroundSecondary}" />
+    <SolidColorBrush x:Key="PicxyCardBrush" Color="{StaticResource PicxyColorCard}" />
+    <SolidColorBrush x:Key="PicxyInnerBrush" Color="{StaticResource PicxyColorInner}" />
+    <SolidColorBrush x:Key="PicxyWhitePrimaryBrush" Color="{StaticResource PicxyColorWhitePrimary}" />
+    <SolidColorBrush x:Key="PicxyWhiteSecondaryBrush" Color="{StaticResource PicxyColorWhiteSecondary}" />
+    <SolidColorBrush x:Key="PicxyWhiteSoftBrush" Color="{StaticResource PicxyColorWhiteSoft}" />
+    <SolidColorBrush x:Key="PicxyHairlineBrush" Color="{StaticResource PicxyColorHairline}" />
+    <SolidColorBrush x:Key="PicxyHoverBrush" Color="{StaticResource PicxyColorHover}" />
+    <SolidColorBrush x:Key="PicxyPressedBrush" Color="{StaticResource PicxyColorPressed}" />
+    <SolidColorBrush x:Key="PicxyDisabledBrush" Color="{StaticResource PicxyColorDisabled}" />
+    <SolidColorBrush x:Key="PicxySubtleBrush" Color="{StaticResource PicxyColorSubtle}" />
+
+    <!-- ══════════════════════════════════════════════════════════════════════
+         Accent mapping: WinUI takes its accent from the system (blue by default).
+         We re-map the accent slots to the PICXY primary white so that native
+         controls (toggles, sliders, checkboxes, focus) stay inside the palette.
+         ══════════════════════════════════════════════════════════════════════ -->
+
+    <Color x:Key="SystemAccentColor">#FFF4F4F0</Color>
+    <Color x:Key="SystemAccentColorLight1">#FFF4F4F0</Color>
+    <Color x:Key="SystemAccentColorLight2">#FFEDEDE8</Color>
+    <Color x:Key="SystemAccentColorLight3">#FFE3E3DC</Color>
+    <Color x:Key="SystemAccentColorDark1">#FFEDEDE8</Color>
+    <Color x:Key="SystemAccentColorDark2">#FFE3E3DC</Color>
+    <Color x:Key="SystemAccentColorDark3">#FFE3E3DC</Color>
+
+    <Color x:Key="AccentFillColorDefault">#FFF4F4F0</Color>
+    <Color x:Key="AccentFillColorSecondary">#E6F4F4F0</Color>
+    <Color x:Key="AccentFillColorTertiary">#CCF4F4F0</Color>
+    <Color x:Key="AccentFillColorDisabled">#40F4F4F0</Color>
+
+    <Color x:Key="TextOnAccentFillColorPrimary">#FF080808</Color>
+    <Color x:Key="TextOnAccentFillColorSecondary">#FF151515</Color>
+    <Color x:Key="TextOnAccentFillColorDisabled">#FF202020</Color>
+    <Color x:Key="TextOnAccentFillColorSelectedText">#FF080808</Color>
+
+    <Color x:Key="AccentTextFillColorPrimary">#FFF4F4F0</Color>
+    <Color x:Key="AccentTextFillColorSecondary">#FFEDEDE8</Color>
+    <Color x:Key="AccentTextFillColorTertiary">#FFE3E3DC</Color>
+    <Color x:Key="AccentTextFillColorDisabled">#66E3E3DC</Color>
+
+    <!-- Text and surfaces for text controls -->
+    <Color x:Key="TextFillColorPrimary">#FFF4F4F0</Color>
+    <Color x:Key="TextFillColorSecondary">#FFE3E3DC</Color>
+    <Color x:Key="TextFillColorTertiary">#99E3E3DC</Color>
+    <Color x:Key="TextFillColorDisabled">#66E3E3DC</Color>
+    <Color x:Key="TextFillColorInverse">#FF080808</Color>
+    <Color x:Key="TextOnAccentFillColorPrimaryInverse">#FF080808</Color>
+
+    <Color x:Key="ControlFillColorDefault">#FF202020</Color>
+    <Color x:Key="ControlFillColorSecondary">#FF1B1B1B</Color>
+    <Color x:Key="ControlFillColorTertiary">#FF151515</Color>
+    <Color x:Key="ControlFillColorDisabled">#FF151515</Color>
+    <Color x:Key="ControlFillColorTransparent">#00000000</Color>
+
+    <Color x:Key="ControlStrokeColorDefault">#1AF4F4F0</Color>
+    <Color x:Key="ControlStrokeColorSecondary">#14F4F4F0</Color>
+    <Color x:Key="ControlStrokeColorOnAccentDefault">#FF080808</Color>
+
+    <Color x:Key="SubtleFillColorSecondary">#14F4F4F0</Color>
+    <Color x:Key="SubtleFillColorTertiary">#0AF4F4F0</Color>
+    <Color x:Key="SubtleFillColorTransparent">#00000000</Color>
+
+    <Color x:Key="CardBackgroundFillColorDefault">#FF1B1B1B</Color>
+    <Color x:Key="CardBackgroundFillColorSecondary">#FF151515</Color>
+    <Color x:Key="CardStrokeColorDefault">#1AF4F4F0</Color>
+
+    <Color x:Key="LayerFillColorDefault">#FF151515</Color>
+    <Color x:Key="LayerOnAccentAcrylicBackgroundFillColorBase">#FF1B1B1B</Color>
+    <Color x:Key="SolidBackgroundFillColorBase">#FF080808</Color>
+    <Color x:Key="SolidBackgroundFillColorSecondary">#FF151515</Color>
+    <Color x:Key="SolidBackgroundFillColorTertiary">#FF1B1B1B</Color>
+    <Color x:Key="SolidBackgroundFillColorQuarternary">#FF202020</Color>
+    <Color x:Key="SolidBackgroundFillColorBaseAlt">#FF080808</Color>
+    <Color x:Key="SolidBackgroundFillColorTransparent">#00000000</Color>
+    <Color x:Key="LayerFillColorAlt">#FF151515</Color>
+    <Color x:Key="LayerFillColorDefaultAlt">#FF1B1B1B</Color>
+    <Color x:Key="AcrylicBackgroundFillColorDefault">#FF151515</Color>
+    <Color x:Key="AcrylicBackgroundFillColorBase">#FF151515</Color>
+    <Color x:Key="MicaBackgroundFillColorBase">#FF080808</Color>
+
+    <Color x:Key="DividerStrokeColorDefault">#1AF4F4F0</Color>
+    <Color x:Key="FocusStrokeColorOuter">#FFF4F4F0</Color>
+    <Color x:Key="FocusStrokeColorInner">#FF080808</Color>
+    <Color x:Key="FocusStrokeColorOuterBrush">#FFF4F4F0</Color>
+
+    <Color x:Key="SystemFillColorSuccess">#FFF4F4F0</Color>
+    <Color x:Key="SystemFillColorCaution">#FFEDEDE8</Color>
+    <Color x:Key="SystemFillColorCritical">#FFF4F4F0</Color>
+    <Color x:Key="SystemFillColorAttention">#FFE3E3DC</Color>
+    <Color x:Key="SystemFillColorNeutral">#FFE3E3DC</Color>
+    <Color x:Key="SystemFillColorSuccessBackground">#FF1B1B1B</Color>
+    <Color x:Key="SystemFillColorCautionBackground">#FF1B1B1B</Color>
+    <Color x:Key="SystemFillColorCriticalBackground">#FF1B1B1B</Color>
+    <Color x:Key="SystemFillColorAttentionBackground">#FF1B1B1B</Color>
+    <Color x:Key="SystemFillColorNeutralBackground">#FF1B1B1B</Color>
+
+</ResourceDictionary>

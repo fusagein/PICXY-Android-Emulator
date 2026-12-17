@@ -1,0 +1,117 @@
+<UserControl
+    x:Class="PICXY.App.Views.CreateDevicePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="32,0,32,24">
+        <StackPanel Spacing="16" MaxWidth="980" HorizontalAlignment="Left">
+
+            <Border Style="{StaticResource PicxyCardStyle}">
+                <StackPanel Spacing="14">
+                    <TextBlock x:Name="FormTitle" Text="New device" Style="{StaticResource PicxySectionHeaderStyle}" />
+
+                    <!-- Name -->
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Device name" Style="{StaticResource PicxyCaptionText}" />
+                        <TextBox x:Name="NameBox" Style="{StaticResource PicxyTextBoxStyle}" PlaceholderText="PICXY Device" MaxLength="64" />
+                    </StackPanel>
+
+                    <!-- Android version + profile -->
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="6">
+                            <TextBlock Text="Android version" Style="{StaticResource PicxyCaptionText}" />
+                            <ComboBox x:Name="VersionBox" Style="{StaticResource PicxyComboBoxStyle}" SelectionChanged="OnVersionChanged" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="6">
+                            <TextBlock Text="Device profile" Style="{StaticResource PicxyCaptionText}" />
+                            <ComboBox x:Name="ProfileBox" Style="{StaticResource PicxyComboBoxStyle}" SelectionChanged="OnProfileChanged" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- CPU / RAM / storage -->
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="6">
+                            <TextBlock Text="CPU cores" Style="{StaticResource PicxyCaptionText}" />
+                            <ComboBox x:Name="CoresBox" Style="{StaticResource PicxyComboBoxStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="6">
+                            <TextBlock x:Name="RamLabel" Text="RAM (MB)" Style="{StaticResource PicxyCaptionText}" />
+                            <ComboBox x:Name="RamBox" Style="{StaticResource PicxyComboBoxStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="6">
+                            <TextBlock Text="Internal storage (MB)" Style="{StaticResource PicxyCaptionText}" />
+                            <ComboBox x:Name="StorageBox" Style="{StaticResource PicxyComboBoxStyle}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Display -->
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="6">
+                            <TextBlock Text="Resolution" Style="{StaticResource PicxyCaptionText}" />
+                            <TextBox x:Name="ResolutionBox" Style="{StaticResource PicxyTextBoxStyle}" PlaceholderText="1080x2400" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="6">
+                            <TextBlock Text="DPI" Style="{StaticResource PicxyCaptionText}" />
+                            <TextBox x:Name="DpiBox" Style="{StaticResource PicxyTextBoxStyle}" PlaceholderText="420" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="6">
+                            <TextBlock Text="Refresh rate (Hz)" Style="{StaticResource PicxyCaptionText}" />
+                            <ComboBox x:Name="RefreshBox" Style="{StaticResource PicxyComboBoxStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="3" Spacing="6">
+                            <TextBlock Text="GPU renderer" Style="{StaticResource PicxyCaptionText}" />
+                            <ComboBox x:Name="GpuBox" Style="{StaticResource PicxyComboBoxStyle}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Behaviour -->
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="10">
+                            <ToggleSwitch x:Name="QuickBootSwitch" Header="Quick boot (snapshots)" OnContent="On" OffContent="Off" />
+                            <ToggleSwitch x:Name="AccelerationSwitch" Header="Hardware acceleration (WHPX)" OnContent="On" OffContent="Off" />
+                            <ToggleSwitch x:Name="AudioSwitch" Header="Audio" OnContent="On" OffContent="Off" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="10">
+                            <ToggleSwitch x:Name="WifiSwitch" Header="Wi-Fi / network" OnContent="On" OffContent="Off" />
+                            <ToggleSwitch x:Name="HeadlessSwitch" Header="Headless (no emulator window)" OnContent="On" OffContent="Off" />
+                            <NumberBox x:Name="FpsBox" Header="FPS limit" Minimum="15" Maximum="240" Value="60" SmallChange="15" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Validation -->
+            <Border x:Name="ValidationBox" Style="{StaticResource PicxyCardStyle}" Visibility="Collapsed">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Please fix the following" Style="{StaticResource PicxySubtitleText}" />
+                    <StackPanel x:Name="ValidationList" Spacing="4" />
+                </StackPanel>
+            </Border>
+
+            <!-- Actions -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="SaveButton" Content="Create device" Style="{StaticResource PicxyPrimaryButtonStyle}" Click="OnSaveClick" />
+                <Button x:Name="RecommendButton" Content="Apply hardware recommendations" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnRecommendClick" />
+                <Button x:Name="CancelButton" Content="Reset" Style="{StaticResource PicxyGhostButtonStyle}" Click="OnResetClick" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
