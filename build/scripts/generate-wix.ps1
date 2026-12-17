@@ -56,7 +56,10 @@ foreach ($file in $files) {
     $relative = $file.FullName.Substring($source.Length).TrimStart('\').Replace('\', '/')
     $componentGuid = Get-StableGuid $relative
     $appComponents.Add(("        <Component Id=`"cmp{0:D4}`" Guid=`"$componentGuid`">" -f $index))
-    $appComponents.Add(("          <File Id=`"fil{0:D4}`" Source=`"$($file.FullName)`" KeyPath=`"yes`" />" -f $index))
+    # Per-user installs (LocalAppDataFolder) must key each component on an HKCU registry value
+    # instead of the file itself (WiX ICE38).
+    $appComponents.Add(("          <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"cmp{0:D4}`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />" -f $index))
+    $appComponents.Add(("          <File Id=`"fil{0:D4}`" Source=`"$($file.FullName)`" />" -f $index))
     $appComponents.Add('        </Component>')
     $index++
 }
@@ -68,7 +71,8 @@ if (Test-Path $toolsDir) {
     foreach ($tool in (Get-ChildItem -Path $toolsDir -File -Filter '*.exe')) {
         $toolGuid = Get-StableGuid ('tools/' + $tool.Name)
         $toolComponents.Add(("        <Component Id=`"cmptool{0:D2}`" Guid=`"$toolGuid`">" -f $t))
-        $toolComponents.Add(("          <File Id=`"filtool{0:D2}`" Source=`"$($tool.FullName)`" KeyPath=`"yes`" />" -f $t))
+        $toolComponents.Add(("          <RegistryValue Root=`"HKCU`" Key=`"Software\PICXY\AndroidEmulator\Components`" Name=`"cmptool{0:D2}`" Type=`"integer`" Value=`"1`" KeyPath=`"yes`" />" -f $t))
+        $toolComponents.Add(("          <File Id=`"filtool{0:D2}`" Source=`"$($tool.FullName)`" />" -f $t))
         $toolComponents.Add('        </Component>')
         $t++
     }
