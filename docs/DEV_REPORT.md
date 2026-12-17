@@ -37,11 +37,32 @@
 | WinUI 3 app C# code (all 9 pages + services + shell) | Linux sandbox, C# compile pass (`CoreCompile`) | ✅ compiles — XAML + PRI generation requires Windows and runs in the `windows` CI job |
 | Rust workspace | Linux sandbox, cargo 1.85.1 | ✅ build clean, 4 / 4 tests, tools smoke-tested |
 | C++ `PICXY.IPC` | Linux sandbox, GCC 14 / CMake 3.31 | ✅ build clean, tests pass, line protocol smoke-tested |
-| Windows WinUI publish + MSI | GitHub Actions `windows-latest` | ⏳ runs on push — see Actions tab |
+| Windows WinUI publish + MSI | GitHub Actions `windows-latest` (run 50112189345) | ✅ **success** — MSI 88.0 MB, portable zip 92.6 MB published as prerelease `v0.1.0-alpha.14` |
 
-Honest note: the WinUI XAML compiler (`XamlCompiler.exe`) and `MakePri.exe` are Windows-only
-binaries, so the XAML markup itself is first compiled in the CI `windows` job. C# code-behind,
-services, converters and all logic were type-checked ahead of time.
+The WinUI XAML compiler (`XamlCompiler.exe`) and `MakePri.exe` are Windows-only binaries, so the
+XAML markup is compiled in the CI `windows` job. The C# code-behind, services and all logic were
+type-checked ahead of time on Linux, and the CI build then compiled the real XAML + published the
+self-contained app + produced the MSI.
+
+### CI fixes found and applied on the way to green
+
+| # | Failure | Fix |
+| :--- | :--- | :--- |
+| 1 | `picxy-telemetry` output landed in `build/native/PICXY.IPC/` | `CMAKE_RUNTIME_OUTPUT_DIRECTORY` → `build/native` |
+| 2 | WiX already newer on the runner (choco `--force`) | discover preinstalled WiX instead of installing |
+| 3 | Rust `LNK2019 GetProcessMemoryInfo` | link `psapi.dll` (not kernel32) |
+| 4 | MSVC `C2589 '(' illegal token` | `NOMINMAX` / `WIN32_LEAN_AND_MEAN` |
+| 5 | CTest could not find `picxy_ipc_tests.exe` | build all native targets before CTest |
+| 6 | `Window.Loaded` does not exist in WinUI 3 | hook `RootGrid.Loaded` |
+| 7 | WiX CNDL0005 `ComponentGroup` inside `Feature` | emit ComponentGroup in `Fragment`s |
+| 8 | LGHT0369 duplicate component GUID | deterministic UUID-v5 GUID per relative path |
+| 9 | ICE03/ICE30 on MUI satellites | suppress both (benign for MUI resources) |
+| 10 | ICE38 per-user key path | HKCU `RegistryValue` KeyPath per component |
+| 11 | ICE64 per-user folders not removed | `RemoveFolder` components for the 3 folders |
+| 12 | CNDL0009 / PowerShell quoting | GUIDs computed into variables, quoted cleanly |
+
+**Download:** `PICXY-Android-Emulator-Setup-x64-v0.1.0.msi` / `PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip`
+from the latest prerelease.
 
 ## 3. Tested functionality
 
@@ -60,8 +81,8 @@ services, converters and all logic were type-checked ahead of time.
 
 | # | Item | Detail |
 | :--- | :--- | :--- |
-| 1 | End-to-end Android boot not yet observed | Requires a Windows host with WHPX + a downloaded system image. The flow is implemented; first real boot happens when someone runs the CI build on Windows. |
-| 2 | XAML first compile | Pending the `windows` CI job. |
+| 1 | End-to-end Android boot not yet observed | Requires a Windows host with WHPX + a downloaded system image (the CI runner has no GPU/WHPX). The flow is implemented and the app builds; first real boot happens on a user's Windows machine. |
+| 2 | XAML first compile | ✅ Done — the `windows` CI job compiles the XAML, publishes the app and builds the MSI. |
 | 3 | On-screen key-mapping overlay (WASD → touch zones) | Not implemented — needs PICXY's own frame renderer; documented in ARCHITECTURE § 8. |
 | 4 | GPU utilisation & temperature | Deliberately not displayed (no reliable non-elevated source). |
 | 5 | Native tools not yet invoked from the UI | `picxy-telemetry`, `picxy-system`, `picxy-monitor`, `picxy-security` ship in `tools\` and are functional standalone; wiring the UI to `picxy-telemetry` is next. |
