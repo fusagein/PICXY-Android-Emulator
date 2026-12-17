@@ -5,6 +5,21 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="32,0,32,24">
         <StackPanel Spacing="16" MaxWidth="1400" HorizontalAlignment="Stretch">
 
+            <!-- Welcome / setup banner (first run only, hidden once the engine is ready) -->
+            <Border x:Name="SetupBanner" Style="{StaticResource PicxyCardStyle}" Visibility="Collapsed">
+                <StackPanel Spacing="10">
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="SetupTitle" Text="Setting up PICXY Android Emulator" Style="{StaticResource PicxySubtitleText}" />
+                        <TextBlock x:Name="SetupMessage" Text="PICXY is downloading the official Android Emulator, ADB and the Android 14 system image from Google. One-time setup (~2 GB) — you can keep using the app while it runs." Style="{StaticResource PicxyBodyText}" />
+                    </StackPanel>
+                    <ProgressBar x:Name="SetupBar" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource PicxyWhitePrimaryBrush}" Background="{StaticResource PicxyInnerBrush}" />
+                    <Grid>
+                        <TextBlock x:Name="SetupDetail" Text="" Style="{StaticResource PicxyCaptionText}" />
+                        <Button x:Name="SetupRetryButton" Content="Retry setup" Style="{StaticResource PicxySecondaryButtonStyle}" HorizontalAlignment="Right" Visibility="Collapsed" Click="OnSetupRetryClick" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
             <!-- Metric cards -->
             <Grid ColumnSpacing="12" RowSpacing="12">
                 <Grid.ColumnDefinitions>

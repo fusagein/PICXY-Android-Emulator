@@ -85,13 +85,18 @@ $appOut = Join-Path $artifacts 'app'
 if (Test-Path $appOut) { Remove-Item $appOut -Recurse -Force }
 dotnet publish src/Desktop/PICXY.App/PICXY.App.csproj `
     -c $Configuration -r $Runtime --self-contained true `
-    -p:WindowsAppSDKSelfContained=true -p:PublishReadyToRun=false `
+    -p:WindowsAppSDKSelfContained=true -p:PublishReadyToRun=true `
+    -p:DebugType=none -p:DebugSymbols=false `
     -o $appOut
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
-# Ship the native companion tools next to the app so Diagnostics can launch them.
+# Ship the native companion tools inside tools\ so they can be launched from Diagnostics.
 New-Item -ItemType Directory -Force -Path (Join-Path $appOut 'tools') | Out-Null
 Copy-Item "$bin/*.exe" (Join-Path $appOut 'tools') -Force -ErrorAction SilentlyContinue
+
+# Drop development leftovers that only add noise to the portable folder.
+Get-ChildItem $appOut -File -Include '*.pdb', '*.xml', '*.lib', '*.exp', '*.iobj', '*.ipdb' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Write-Host ("Portable output: " + (Get-ChildItem $appOut -Recurse -File | Measure-Object).Count + " files, " + [math]::Round(((Get-ChildItem $appOut -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1) + " MB")
 
 # ── 5. Summary ────────────────────────────────────────────────────────────────
 Write-Step "5/5 Build complete"

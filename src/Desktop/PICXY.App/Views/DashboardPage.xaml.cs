@@ -58,7 +58,60 @@ public sealed partial class DashboardPage : UserControl
         await BuildQuickLaunchAsync();
         BuildVersions();
         BuildActivity();
+        await EnsureProvisionedAsync();
     }
+
+    // ── First-run engine provisioning ─────────────────────────────────────────────
+    private bool _provisioning;
+
+    private async Task EnsureProvisionedAsync()
+    {
+        if (_services is null || _provisioning) return;
+        if (!_services.Provisioner.NeedsProvisioning)
+        {
+            SetupBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+        await RunProvisioningAsync();
+    }
+
+    private async Task RunProvisioningAsync()
+    {
+        if (_services is null || _provisioning) return;
+        _provisioning = true;
+        SetupBanner.Visibility = Visibility.Visible;
+        SetupTitle.Text = "Setting up PICXY Android Emulator";
+        SetupMessage.Text = "PICXY is downloading the official Android Emulator, ADB and the Android 14 system image from Google. One-time setup (~2 GB) — you can keep using the app while it runs.";
+        SetupRetryButton.Visibility = Visibility.Collapsed;
+
+        try
+        {
+            var progress = new Progress<(string Message, double Percent)>(p =>
+            {
+                SetupBar.Value = p.Percent;
+                SetupDetail.Text = p.Message;
+            });
+            var ok = await _services.Provisioner.ProvisionAsync(progress);
+            if (ok)
+            {
+                SetupBanner.Visibility = Visibility.Collapsed;
+                App.MainWindowInstance?.SetStatus("Engine ready. Create a device and press Start.");
+            }
+            else
+            {
+                SetupTitle.Text = "Setup needs your attention";
+                SetupRetryButton.Visibility = Visibility.Visible;
+            }
+        }
+        finally
+        {
+            _provisioning = false;
+            UpdateMetrics();
+            BuildVersions();
+        }
+    }
+
+    private async void OnSetupRetryClick(object sender, RoutedEventArgs e) => await RunProvisioningAsync();
 
     private void UpdateMetrics()
     {

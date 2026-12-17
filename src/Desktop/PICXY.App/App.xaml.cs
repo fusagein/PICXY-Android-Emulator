@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 
 namespace PICXY.App;
@@ -12,6 +13,25 @@ public partial class App : Application
     {
         InitializeComponent();
         UnhandledException += OnUnhandledException;
+    }
+
+    // A second crash guard for exceptions raised inside the XAML dispatcher after startup.
+    static App()
+    {
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+        {
+            if (e.Exception is BadImageFormatException or DllNotFoundException or TypeInitializationException or COMException)
+            {
+                try
+                {
+                    var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PICXY", "Emulator", "logs");
+                    Directory.CreateDirectory(dir);
+                    File.AppendAllText(Path.Combine(dir, "startup-crash.log"),
+                        $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] FirstChance {e.Exception.GetType().Name}: {e.Exception.Message}{Environment.NewLine}");
+                }
+                catch { /* never throw from the crash guard */ }
+            }
+        };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

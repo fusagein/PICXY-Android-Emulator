@@ -15,6 +15,18 @@
     <SelfContained>true</SelfContained>
     <EnableMsixTooling>false</EnableMsixTooling>
     <DefaultLanguage>en-US</DefaultLanguage>
+    <!-- The XAML compiler would otherwise emit its own Main; Program.cs owns startup so that a
+         failed Windows App Runtime bootstrap is logged and shown instead of failing silently. -->
+    <DisableXamlGeneratedMain>true</DisableXamlGeneratedMain>
+    <EnableDefaultApplicationDefinition>true</EnableDefaultApplicationDefinition>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishSingleFile>false</PublishSingleFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Keep the portable folder clean: no XML doc files, no PDBs, no debug symbols in the release output. -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
   </PropertyGroup>
 
   <ItemGroup>

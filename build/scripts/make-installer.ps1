@@ -32,6 +32,23 @@ if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $appDir '*') -DestinationPath $zip -CompressionLevel Optimal
 Write-Host "Portable archive: $zip"
 
+# Also drop a tiny README next to the exe so the portable folder explains itself.
+$readme = @'
+PICXY Android Emulator (portable)
+=================================
+
+Run  PICXY.Emulator.exe  to start.
+
+First launch downloads the official Android Emulator, ADB and the Android 14
+system image (~2 GB, one time) into %LOCALAPPDATA%\PICXY\Emulator\engine.
+No installer and no administrator rights are required.
+
+Keep this folder together: PICXY.Emulator.exe needs the DLLs beside it.
+The  tools\  folder holds PICXY's native helpers (telemetry, hashing, probe).
+'@
+Set-Content -Path (Join-Path $appDir 'README.txt') -Value $readme -Encoding ASCII
+
+
 if ($PortableOnly) { exit 0 }
 
 # ── MSI ───────────────────────────────────────────────────────────────────────

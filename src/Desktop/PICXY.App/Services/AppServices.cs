@@ -27,6 +27,7 @@ public sealed class AppServices : IDisposable
     public AdbClient Adb { get; }
     public PerformanceMonitor Monitor { get; }
     public InstanceService Instances { get; }
+    public FirstRunProvisioner Provisioner { get; }
 
     /// <summary>Hardware probe result, loaded lazily once and shared by the whole app.</summary>
     public HardwareSnapshot? HostHardware { get; private set; }
@@ -51,6 +52,7 @@ public sealed class AppServices : IDisposable
         Adb = new AdbClient(string.IsNullOrWhiteSpace(Settings.CustomAdbPath) ? Engine.AdbExecutable : Settings.CustomAdbPath!);
         Monitor = new PerformanceMonitor(Adb);
         Instances = new InstanceService(this);
+        Provisioner = new FirstRunProvisioner(this);
 
         Emulators.ProcessExited += info => Instances.HandleProcessExit(info);
         Emulators.OutputReceived += (id, line) => Logger.Debug("EngineOutput", $"[{id:N}] {line}");
