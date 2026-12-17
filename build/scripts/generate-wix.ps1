@@ -125,24 +125,28 @@ Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator" Nam
 Add '      </Component>'
 Add '    </DirectoryRef>'
 Add ''
+$installFolderGuid = Get-StableGuid 'folder/install'
+$programsFolderGuid = Get-StableGuid 'folder/programs'
+$toolsFolderGuid = Get-StableGuid 'folder/tools'
+
 Add ''
 Add '    <!-- Per-user folders must be listed for removal on uninstall (ICE64). -->'
 Add '    <DirectoryRef Id="INSTALLFOLDER">'
-Add ("      <Component Id=`"InstallFolder`" Guid=`"$(Get-StableGuid 'folder/install'`">")
+Add ('      <Component Id="InstallFolder" Guid="' + $installFolderGuid + '">')
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="InstallFolder" Type="integer" Value="1" KeyPath="yes" />'
 Add '        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />'
 Add '      </Component>'
 Add '    </DirectoryRef>'
 Add ''
 Add '    <DirectoryRef Id="ProgramsFolder">'
-Add ("      <Component Id=`"ProgramsFolder`" Guid=`"$(Get-StableGuid 'folder/programs'`">")
+Add ('      <Component Id="ProgramsFolder" Guid="' + $programsFolderGuid + '">')
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="ProgramsFolder" Type="integer" Value="1" KeyPath="yes" />'
 Add '        <RemoveFolder Id="RemoveProgramsFolder" On="uninstall" />'
 Add '      </Component>'
 Add '    </DirectoryRef>'
 Add ''
 Add '    <DirectoryRef Id="ToolsFolder">'
-Add ("      <Component Id=`"ToolsFolder`" Guid=`"$(Get-StableGuid 'folder/tools'`">")
+Add ('      <Component Id="ToolsFolder" Guid="' + $toolsFolderGuid + '">')
 Add '        <RegistryValue Root="HKCU" Key="Software\PICXY\AndroidEmulator\Components" Name="ToolsFolder" Type="integer" Value="1" KeyPath="yes" />'
 Add '        <RemoveFolder Id="RemoveToolsFolder" On="uninstall" />'
 Add '      </Component>'
