@@ -33,7 +33,9 @@ else()
 endif()
 
 if(MSVC)
-    target_compile_definitions(picxy_ipc PUBLIC _CRT_SECURE_NO_WARNINGS)
+    # NOMINMAX: windows.h defines min/max macros that break std::min / std::max.
+    target_compile_definitions(picxy_ipc PUBLIC _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_definitions(picxy-telemetry PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
 # ── Unit tests ────────────────────────────────────────────────────────────────
