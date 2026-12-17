@@ -135,7 +135,8 @@ Write-Host ("  image    : {0} ({1:N0} MB)" -f $imageArchive.Url, ($imageArchive.
 # ── 2. Android Emulator (trimmed to x86_64) ───────────────────────────────────
 Write-Step '2/6 Android Emulator'
 $emulatorZip = Join-Path $cache 'emulator-windows.zip'
-Get-Remote ('https://dl.google.com/android/repository/' + $emulatorArchive.Url) $emulatorZip $emulatorArchive.Sha1 $emulatorArchive.Size
+$emulatorBase = 'https://dl.google.com/android/repository/'
+Get-Remote ($emulatorBase + $emulatorArchive.Url) $emulatorZip $emulatorArchive.Sha1 $emulatorArchive.Size
 $emulatorStage = Join-Path $cache 'emulator-stage'
 Expand-Zip $emulatorZip $emulatorStage
 $emulatorSource = Join-Path $emulatorStage 'emulator'
@@ -191,7 +192,9 @@ Copy-Item $zstdExe.FullName (Join-Path $out 'tools/zstd.exe') -Force
 # ── 5. Android 14 system image, with the 4 GB system.img zstd-compressed ──────
 Write-Step '5/6 Android 14 system image'
 $imageZip = Join-Path $cache ($imageArchive.Url)
-Get-Remote ('https://dl.google.com/android/repository/' + $imageArchive.Url) $imageZip $imageArchive.Sha1 $imageArchive.Size
+# System-image URLs in sys-img2-3.xml are relative to the manifest directory, not the repository root.
+$imageBase = 'https://dl.google.com/android/repository/sys-img/google_apis/'
+Get-Remote ($imageBase + $imageArchive.Url) $imageZip $imageArchive.Sha1 $imageArchive.Size
 
 $imageRelative = ($ImagePackage -split ';' | Select-Object -Skip 1) -join '/'
 $imageTarget = Join-Path $out ('system-images/' + $imageRelative)

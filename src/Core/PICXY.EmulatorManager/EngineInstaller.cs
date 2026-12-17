@@ -74,7 +74,10 @@ public sealed class EngineInstaller
         }
         _logger.Info("Engine", $"Installing system image {packagePath} from {archive.Url} ({archive.SizeBytes / 1024 / 1024 / 1024.0:F2} GB)");
         var destination = _paths.SystemImagesRoot;
-        return await DownloadAndExtractAsync(SdkRepository.BaseUrl + archive.Url, destination, archive.Sha1, progress, ct).ConfigureAwait(false);
+        // ResolveSystemImageAsync already returns an absolute URL (the sys-img manifest entries are
+        // relative to sys-img/google_apis/, not to the repository root).
+        var url = archive.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? archive.Url : SdkRepository.BaseUrl + archive.Url;
+        return await DownloadAndExtractAsync(url, destination, archive.Sha1, progress, ct).ConfigureAwait(false);
     }
 
     private async Task<bool> DownloadAndExtractAsync(string url, string destination, string? expectedSha1, IProgress<DownloadProgress>? progress, CancellationToken ct)

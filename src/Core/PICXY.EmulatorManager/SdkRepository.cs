@@ -19,6 +19,9 @@ public sealed class SdkRepository
     public const string DefaultImagesManifest = "https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml";
     public const string PlatformToolsUrl = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip";
     public const string BaseUrl = "https://dl.google.com/android/repository/";
+    /// <summary>System-image archive URLs in sys-img2-3.xml are relative to this folder, not to BaseUrl.</summary>
+    public const string GoogleApisImagesBaseUrl = "https://dl.google.com/android/repository/sys-img/google_apis/";
+    public const string DefaultImagesBaseUrl = "https://dl.google.com/android/repository/sys-img/android/";
 
     private readonly HttpClient _http;
 
@@ -71,17 +74,23 @@ public sealed class SdkRepository
         return emulator?.Archives.FirstOrDefault(a => a.HostOs == "windows") ?? emulator?.Archives.FirstOrDefault();
     }
 
-    /// <summary>Resolves the system image archive for a package path such as system-images;android-34;google_apis;x86_64.</summary>
+    /// <summary>Resolves the system image archive for a package path such as system-images;android-34;google_apis;x86_64.
+    /// The returned Url is absolute: entries in the sys-img manifests are relative to their own folder.</summary>
     public async Task<RepositoryArchive?> ResolveSystemImageAsync(string packagePath, CancellationToken ct = default)
     {
-        var manifest = packagePath.Contains(";google_apis", StringComparison.OrdinalIgnoreCase)
-            ? GoogleApisImagesManifest
-            : DefaultImagesManifest;
+        var isGoogleApis = packagePath.Contains(";google_apis", StringComparison.OrdinalIgnoreCase);
+        var manifest = isGoogleApis ? GoogleApisImagesManifest : DefaultImagesManifest;
+        var baseUrl = isGoogleApis ? GoogleApisImagesBaseUrl : DefaultImagesBaseUrl;
 
         var packages = await LoadPackagesAsync(manifest, ct).ConfigureAwait(false);
         var package = packages.FirstOrDefault(p => string.Equals(p.Path, packagePath, StringComparison.OrdinalIgnoreCase));
         if (package is null) return null;
-        return package.Archives.FirstOrDefault(a => a.HostOs == "any" || a.HostOs == "windows") ?? package.Archives.FirstOrDefault();
+        var archive = package.Archives.FirstOrDefault(a => a.HostOs == "any" || a.HostOs == "windows") ?? package.Archives.FirstOrDefault();
+        if (archive is null) return null;
+        // Make the url absolute so callers can use it directly.
+        return archive.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? archive
+            : archive with { Url = baseUrl + archive.Url };
     }
 
     /// <summary>Returns the revision-derived build id contained in the archive file name (for logging).</summary>
