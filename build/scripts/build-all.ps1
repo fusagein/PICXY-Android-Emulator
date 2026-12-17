@@ -61,7 +61,7 @@ Write-Step "2/5 Native C++ (PICXY.IPC)"
 $nativeBuild = Join-Path $root 'build/native'
 cmake -S . -B $nativeBuild -A x64
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
-cmake --build $nativeBuild --config $Configuration --target picxy-telemetry
+cmake --build $nativeBuild --config $Configuration
 if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
 
 $telemetry = Join-Path $nativeBuild "$Configuration/picxy-telemetry.exe"
