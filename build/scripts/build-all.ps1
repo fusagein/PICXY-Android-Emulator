@@ -85,7 +85,7 @@ $appOut = Join-Path $artifacts 'app'
 if (Test-Path $appOut) { Remove-Item $appOut -Recurse -Force }
 dotnet publish src/Desktop/PICXY.App/PICXY.App.csproj `
     -c $Configuration -r $Runtime --self-contained true `
-    -p:WindowsAppSDKSelfContained=true -p:PublishReadyToRun=true `
+    -p:WindowsAppSDKSelfContained=true -p:PublishReadyToRun=false `
     -p:DebugType=none -p:DebugSymbols=false `
     -o $appOut
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }

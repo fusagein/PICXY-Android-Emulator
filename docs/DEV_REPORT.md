@@ -88,6 +88,33 @@ from the latest prerelease.
 | 5 | Native tools not yet invoked from the UI | `picxy-telemetry`, `picxy-system`, `picxy-monitor`, `picxy-security` ship in `tools\` and are functional standalone; wiring the UI to `picxy-telemetry` is next. |
 | 6 | ARM64 app translation | Depends on the emulator's own layer; x86_64 images are the target. |
 
+## 4b. Reported issue — portable .exe produced no window and no process (v0.1.0-alpha.14)
+
+**Symptom:** double-clicking `PICXY.Emulator.exe` in the portable zip did nothing — no window,
+nothing in Task Manager.
+
+**Root cause:** a self-contained WinUI 3 app fails **silently** when the Windows App Runtime
+cannot initialise (most often the Microsoft Visual C++ 2015-2022 x64 runtime is missing on a
+clean Windows 10 machine). The XAML-generated `Main` catches nothing and writes nothing, so the
+process exits before it is visible.
+
+**Fix (this build):**
+1. `Program.cs` — explicit `Main` with `[STAThread]`, per-monitor DPI awareness, `AppDomain`
+   and `TaskScheduler` crash guards, and a native `MessageBox` that shows the exact exception
+   plus the path to `%LOCALAPPDATA%\PICXY\Emulator\logs\startup-crash.log`.
+2. `App.xaml.cs` — a `FirstChanceException` guard that records `BadImageFormatException` /
+   `DllNotFoundException` / `TypeInitializationException` / `COMException`.
+3. `DISABLE_XAML_GENERATED_MAIN` — the XAML compiler no longer emits its own `Program.Main`.
+4. The Windows App SDK bootstrapper is **not** called: in self-contained deployment the runtime
+   resolves from the app folder and a bootstrap call would fail the launch.
+
+**Also in this build:**
+* First-run auto-provisioning — on first launch PICXY downloads the Android Emulator, ADB and
+  the Android 14 system image itself (progress banner on the Dashboard, retry on failure), so
+  the app is usable out of the box like a commercial emulator.
+* Portable zip now extracts to a single `PICXY-<version>/` folder with a `README.txt`; PDB/XML
+  files are stripped from the publish output (`DebugType=none`) to keep the folder clean.
+
 ## 5. Next development tasks
 
 1. **Phase 2 verification** — run the Windows CI job, boot Android 14 end-to-end, capture cold/quick boot timings and idle CPU/RAM into `tests/performance/`.
