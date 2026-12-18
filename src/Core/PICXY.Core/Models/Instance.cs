@@ -84,7 +84,9 @@ public sealed class Instance
         if (Width < 320 || Height < 320) errors.Add("Screen resolution is too small (minimum 320x320).");
         if (Width > 7680 || Height > 4320) errors.Add("Screen resolution exceeds the supported maximum (7680x4320).");
         if (Dpi < 120 || Dpi > 640) errors.Add("DPI must be between 120 and 640.");
-        if (RefreshRate is not (60 or 90 or 120)) errors.Add("Refresh rate must be 60, 90 or 120 Hz.");
+        // 144/240 Hz are offered because the emulator accepts any vsync rate (-vsync-rate) and a
+        // 120 Hz cap was the ceiling that made "FPS higher than 60" impossible to configure.
+        if (RefreshRate is not (60 or 90 or 120 or 144 or 165 or 240)) errors.Add("Refresh rate must be 60, 90, 120, 144, 165 or 240 Hz.");
         if (FpsLimit is < 15 or > 240) errors.Add("FPS limit must be between 15 and 240.");
         if (AdbPort is < 5555 or > 5585) errors.Add("ADB port must be within 5555-5585.");
         return errors;

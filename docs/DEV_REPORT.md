@@ -260,6 +260,63 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4n. The emulator gets its own PICXY frame; manager app trimmed to its job (alpha.48)
+
+Feedback after alpha.47, with two screenshots: the rail was not visible next to the emulator (it
+lived inside the manager window, which the user does not keep open while playing); the Game
+Controls device picker showed nothing; the FPS could not go above 60; and — the request that
+explains the rest — **"the emulator must have its own styled frame, not a Windows frame"**, with
+control buttons (minimise / maximise / full screen / close) on it.
+
+### 1. `EmulatorFrameWindow` — PICXY chrome around the running emulator
+
+A new WinUI window that PICXY opens for every running device (and closes when it stops). It has:
+* a **40 px PICXY title bar** (brand mark, device name, and PICXY buttons: minimise, maximise,
+  full screen, close device) drawn with PICXY tokens, with the Windows caption bar collapsed
+  (`ExtendsContentIntoTitleBar` + `TitleBarHeightOption.Collapsed`);
+* a **52 px PICXY rail inside the frame** on the right: power, volume ±, screenshot, rotate,
+  install APK, shared folder, back / home / recents, emulator settings — i.e. the rail now travels
+  with the emulator window instead of sitting in the manager app;
+* the **emulator's own window docked into the frame**: its Win32 style is stripped of
+  `WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU`, the frame is set as
+  its owner, and it is positioned every layout pass over the content host (screen coordinates,
+  DPI-aware). This removes the Windows title bar and border the user complained about;
+* the emulator's stock **Qt toolbar strip is hidden** (`ShowWindow(SW_HIDE)` each tick, because Qt
+  re-shows it on some events).
+
+Design decision: cross-process re-parenting (`SetParent` + `WS_CHILD`) was rejected on purpose —
+Qt recreates its window on state changes and a child window cannot be moved back reliably, which
+would leave the emulator stranded inside the frame after a crash. Owner + exact placement gives the
+same visual result without that failure mode; on close the original style is restored.
+
+### 2. Manager app: only the tabs that belong to it
+
+Sidebar is now **My Devices · App Manager · Game Controls · Settings · Diagnostics**. Removed, as
+requested: Dashboard, Create Device, Performance, Multi-Instance. "Create Device" still exists as a
+form: My Devices → *Create device* opens it and the page header shows "Create Device" even though
+it is not a tab.
+
+### 3. Game Controls device picker
+
+Root cause: the item class exposed only `Label` and `DisplayMemberPath` was assigned after
+`ItemsSource` (WinUI ignores that order), so the combo rendered empty rows. `DeviceItem` now
+overrides `ToString()` and `Attach()` subscribes to `InstancesChanged`, so the list fills even when
+the page is opened before the instance store has finished loading; `Navigate("controls")` calls
+`RefreshAsync()`.
+
+### 4. FPS above 60
+
+The emulator has no `-fps` flag; a guest cannot exceed its display refresh, and the AVD wrote a
+fixed `hw.lcd.vsync` while PICXY never passed `-vsync-rate`. Now:
+* `EmulatorProcessManager` passes **`-vsync-rate <RefreshRate>`**;
+* the model accepts **60 / 90 / 120 / 144 / 165 / 240 Hz**;
+* Game Controls still caps `FpsLimit` at 240 and the refresh list now governs the ceiling.
+
+### Limits
+* Verified by build + 64 unit tests here; running Windows is required for the docking itself, so
+  the Win32 placement is unverified on a live desktop. If Qt refuses the style change, the frame
+  degrades to "owner window with the emulator at its original size" rather than failing.
+
 ## 4m. Design parity, device identity, bloatware, APK + shared folder on the rail (alpha.47)
 
 The user's report after alpha.46, with four screenshots (the stock **Extended Controls** window, the

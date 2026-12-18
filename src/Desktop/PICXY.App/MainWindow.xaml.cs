@@ -16,13 +16,9 @@ public sealed partial class MainWindow : Window
 
     private static readonly NavEntry[] Navigation =
     [
-        new("dashboard",     "Dashboard",        "Overview of instances and host resources",     "\uE80F"),
         new("devices",       "My Devices",       "Create, run and manage Android devices",        "\uE7F8"),
-        new("create",        "Create Device",    "Configure a new virtual Android device",        "\uE710"),
         new("apps",          "App Manager",      "Install, launch and remove Android apps",       "\uE71D"),
         new("controls",      "Game Controls",    "Keyboard, mouse and gamepad mapping",           "\uE7FC"),
-        new("performance",   "Performance",      "CPU, RAM, FPS and storage telemetry",           "\uE9D9"),
-        new("instances",     "Multi-Instance",   "Run several Android devices side by side",      "\uE8B7"),
         new("settings",      "Settings",         "Configure PICXY and the emulator engine",       "\uE713"),
         new("diagnostics",   "Diagnostics",      "Hardware, virtualization, logs and repair",     "\uE9D5")
     ];
@@ -47,7 +43,6 @@ public sealed partial class MainWindow : Window
         catch { /* icon is cosmetic */ }
 
         BuildNavigation();
-        BuildEmulatorRail();
 
         // Timers: a lightweight 1 s clock for the status bar and engine indicator.
         _clockTimer = DispatcherQueue.CreateTimer();
@@ -56,6 +51,7 @@ public sealed partial class MainWindow : Window
         _clockTimer.Start();
 
         _services.Instances.InstancesChanged += () => DispatcherQueue.TryEnqueue(RefreshShellIndicators);
+        _services.Instances.InstanceStateChanged += instance => DispatcherQueue.TryEnqueue(() => SyncEmulatorFrame(instance));
         _services.Instances.BootProgress += message => DispatcherQueue.TryEnqueue(() => StatusBarText.Text = message);
 
         // WinUI 3 Window has no Loaded event; the root Grid does.
@@ -69,7 +65,7 @@ public sealed partial class MainWindow : Window
             WirePages();
             await _services.Instances.InitializeAsync();
             RefreshShellIndicators();
-            Navigate("dashboard");
+            Navigate("devices");
             StatusBarText.Text = "Ready. PICXY Android Emulator " + "v" + typeof(App).Assembly.GetName().Version?.ToString(3);
         }
         catch (Exception ex)
@@ -124,7 +120,11 @@ public sealed partial class MainWindow : Window
         SettingsView.Visibility = key == "settings" ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsView.Visibility = key == "diagnostics" ? Visibility.Visible : Visibility.Collapsed;
 
-        var entry = Navigation.FirstOrDefault(n => n.Key == key) ?? Navigation[0];
+        // "create" is not a sidebar tab any more (the user removed the Create Device tab) but My
+        // Devices still opens the form through Navigate("create"); give it its own title.
+        var entry = key == "create"
+            ? new NavEntry("create", "Create Device", "Configure a new virtual Android device", "\uE710")
+            : Navigation.FirstOrDefault(n => n.Key == key) ?? Navigation[0];
         PageTitle.Text = entry.Title;
         PageSubtitle.Text = entry.Subtitle;
 
@@ -145,8 +145,8 @@ public sealed partial class MainWindow : Window
         // Refresh on navigation so pages always show current state.
         _ = _currentKey switch
         {
-            "dashboard" => DashboardView.RefreshAsync(),
             "devices" => DevicesView.RefreshAsync(),
+            "controls" => GameControlsView.RefreshAsync(),
             "apps" => AppManagerView.RefreshAsync(),
             "performance" => PerformanceView.RefreshAsync(),
             "instances" => MultiInstanceView.RefreshAsync(),
@@ -156,6 +156,38 @@ public sealed partial class MainWindow : Window
         _ = entry;
     }
 
+    private readonly Dictionary<Guid, EmulatorFrameWindow> _frames = new();
+
+    /// <summary>
+    /// Keeps one PICXY emulator frame per running device: opens it when the device reaches Running
+    /// and closes it when the device stops or crashes. The frame hosts the emulator window without
+    /// its Windows title bar and border (EmulatorFrameWindow).
+    /// </summary>
+    private void SyncEmulatorFrame(Instance instance)
+    {
+        try
+        {
+            var running = instance.Status is InstanceStatus.Running or InstanceStatus.Starting;
+            if (running && !_frames.ContainsKey(instance.Id))
+            {
+                var frame = new EmulatorFrameWindow(_services, instance);
+                _frames[instance.Id] = frame;
+                frame.Activate();
+                return;
+            }
+            if (!running && _frames.TryGetValue(instance.Id, out var existing))
+            {
+                _frames.Remove(instance.Id);
+                existing.Detach();
+                try { existing.Close(); } catch { /* already gone */ }
+            }
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Error("EmulatorFrame", "Frame sync failed", ex);
+        }
+    }
+
     private void CreateDeviceQuick()
     {
         Navigate("create");
@@ -163,11 +195,6 @@ public sealed partial class MainWindow : Window
 
     private void RefreshShellIndicators()
     {
-        // Emulator rail: visible only while a device is actually running.
-        var railTarget = RailTarget;
-        EmulatorRailHost.Visibility = railTarget is null ? Visibility.Collapsed : Visibility.Visible;
-        RefreshEmulatorRail();
-
         var running = _services.Instances.RunningCount;
         var total = _services.Instances.Instances.Count;
         RunningBadgeText.Text = $"{running} running · {total} total";

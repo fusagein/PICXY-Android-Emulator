@@ -34,6 +34,13 @@ public sealed partial class GameControlsPage : UserControl
     {
         _services = services;
         EnsureChoices();
+        // Instances are loaded asynchronously by the shell after Attach(); without this event the
+        // device list stayed empty when the page was opened before the store finished loading.
+        services.Instances.InstancesChanged += () =>
+        {
+            if (DispatcherQueue.HasThreadAccess) _ = RefreshAsync();
+            else DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
+        };
         _ = RefreshAsync();
     }
 
@@ -59,6 +66,8 @@ public sealed partial class GameControlsPage : UserControl
         {
             var previouslySelected = (DeviceBox.SelectedItem as DeviceItem)?.Instance.Id;
             _devices = _services.Instances.Instances.ToList();
+            // Items are DeviceItem objects; ToString() is the label (DisplayMemberPath set after
+            // ItemsSource is ignored by the WinUI ComboBox, which left the list looking empty).
             DeviceBox.ItemsSource = _devices.Select(i => new DeviceItem(i)).ToList();
             DeviceBox.DisplayMemberPath = "Label";
             var index = _devices.FindIndex(i => i.Id == previouslySelected);
@@ -73,7 +82,9 @@ public sealed partial class GameControlsPage : UserControl
     private sealed class DeviceItem(Instance instance)
     {
         public Instance Instance { get; } = instance;
-        public string Label => $"{Instance.Name} · {Instance.AndroidVersionId}";
+        public string Label => $"{Instance.Name} · {Instance.Status}";
+        // WinUI shows ToString() when the item template cannot resolve a property; keep both in sync.
+        public override string ToString() => Label;
     }
 
     private Instance? SelectedDevice => (DeviceBox.SelectedItem as DeviceItem)?.Instance;

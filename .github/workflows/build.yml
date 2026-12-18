@@ -297,71 +297,29 @@ jobs:
             Native Windows Android emulator (WinUI 3 + .NET 10 + C++20 + Rust + Android Emulator/QEMU + WHPX / AEHD).
             One Android release: **Android 14 (API 34, Google APIs, x86_64)**, bundled offline.
 
-            ### 1. The emulator's menus now look like PICXY
-            The emulator's own Qt toolbar and Extended Controls window cannot be hidden or restyled
-            (emulator 37.4.4 has no flag for it). PICXY therefore grew its own surfaces, built from the
-            app's design tokens:
+            ### 1. The emulator now has its own PICXY frame
+            Starting a device opens a PICXY window around the emulator:
+            - **PICXY title bar** (brand mark · device name · minimise · maximise · full screen ·
+              close device) instead of the Windows caption bar;
+            - **PICXY rail** on the right edge of the frame, travelling with the emulator: power,
+              volume ±, screenshot, rotate, **Install APK**, **Shared folder**, back / home / recents,
+              **Emulator settings**;
+            - the emulator's Windows border/title bar is removed and its content sits inside the frame;
+            - the emulator's unstyled Qt toolbar strip is hidden — the rail replaces it.
 
-            - **Emulator rail** — a slim column that appears at the right edge of the PICXY window while
-              a device is running (40×40 glyph buttons on the sidebar surface, tooltips on hover):
-              Power · Volume up · Volume down · Bring to front · Maximise · Minimise · Full screen ·
-              Screenshot · Rotate left · Rotate right · **Install APK** · **Shared folder** · Back ·
-              Home · Recents · **Device controls** · **Emulator settings**.
-            - **Emulator settings** — the client-design replacement for Extended Controls: Displays
-              (resolution/density, applied with `wm size`/`wm density`, no reboot), Battery, Location
-              (`geo fix`), Fingerprint (touch/remove + enrolment check), Virtual sensors, Snapshots
-              (list/save/load), Phone (`gsm call`/`cancel`), logcat — each a PICXY card and a mono
-              result console. Anything the console cannot drive says *Not available* instead of being a
-              dead button.
-            - **Device controls** — Back/Home/Recents/Power/Volume/Rotate/Screenshot.
+            ### 2. Manager app: only the tabs that belong to it
+            Sidebar is now **My Devices · App Manager · Game Controls · Settings · Diagnostics**.
+            Dashboard, Create Device, Performance and Multi-Instance were removed as tabs (Create
+            Device is still the form behind My Devices → *Create device*).
 
-            ### 2. App icon
-            The icon you sent is now the application icon: `PICXY.Emulator.exe`, the taskbar, the
-            window title bar and the installer shortcut all use it (16–256 px `.ico` generated from the
-            PNG, background knocked out so it sits on any taskbar colour).
-
-            ### 3. Install an APK and share a folder, straight from the rail
-            - **Install APK…** opens a multi-select file picker and installs each APK over ADB with a
-              per-file result.
-            - **Shared folder…** picks a Windows folder, pushes it to `/sdcard/PICXY/<name>` on the
-              device and triggers a media scan so Files/Gallery show it immediately.
-
-            ### 4. Device identity: Pixel 8, Xiaomi 14 or Galaxy S24
-            Create Device has an *identity* picker. PICXY passes
-            `-prop ro.product.model/brand/manufacturer=…` so Settings → About device shows a real phone
-            (Xiaomi 14 `23127PN0CC`, Galaxy S24 `SM-S921B`, Pixel 8) instead of `sdk_gphone64_x86_64`.
-            **Honest limit:** this changes the properties Android reads for the device identity; the
-            image's own build.prop partitions still carry the emulator strings, so a 100 % identity
-            change would need a modified system image.
-
-            ### 5. A fingerprint like a real phone
-            On every boot PICXY now sets a device PIN (1234) and walks Android's enrolment wizard while
-            touching the emulator's fingerprint sensor (`adb emu finger touch 1`), then verifies with
-            `dumpsys fingerprint`. Settings → Security → Fingerprint now shows an enrolled fingerprint
-            and apps can use biometrics. Toggle: Settings → Performance → *Enroll a fingerprint on boot*.
-
-            ### 6. The system keyboard types into Android
-            Three causes fixed:
-            - the AVD now writes `hw.keyboard.charmap=qwerty2` and `hw.keyboard.lid=no` next to
-              `hw.keyboard=yes`;
-            - the emulator ships `QtRawKeyboardInput = off`, so PICXY passes `-feature KeycodeForwarding`
-              for reliable host-to-guest key delivery;
-            - Android keeps the soft IME open while a hardware keyboard is attached unless
-              `show_ime_with_hard_keyboard=0` — PICXY sets it on boot. Screen also stays awake
-              (`stay_on_while_plugged_in=3`).
-
-            ### 7. Android, de-bloated
-            On every boot PICXY removes, for the device user:
-            **Google Maps · YouTube Music · Digital Wellbeing · Emergency · Google TV**.
-            (`pm uninstall --user 0`, guarded by `pm path`, so a package missing from the image is
-            skipped.) They disappear from the launcher and from background processes; the APKs remain in
-            the read-only system image, so a factory reset brings them back. Toggle: Settings →
-            Performance → *Remove Android bloatware on boot*.
-
-            ### 8. Full screen, maximise, minimise
-            Rail buttons for the emulator window: **Maximise** (`SW_MAXIMIZE`), **Minimise**
-            (`SW_MINIMIZE`) and **Full screen** (posts F11, the emulator's own fullscreen toggle —
-            there is no command-line flag for it).
+            ### 3. Fixes
+            - **Game Controls device list** was empty: the ComboBox now gets a proper item label and
+              refreshes when instances load/change.
+            - **FPS above 60** now works: the guest display refresh is passed with `-vsync-rate` and
+              60 / 90 / 120 / 144 / 165 / 240 Hz are accepted.
+            - Everything from alpha.47 stays: de-bloat (Maps, YouTube Music, Digital Wellbeing,
+              Emergency, Google TV), fingerprint enrolment, device identity (Pixel 8 / Xiaomi 14 /
+              Galaxy S24), keyboard forwarding, brand icon.
 
             ### Updating an existing install (94 MB instead of 1.6 GB)
             `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application, the

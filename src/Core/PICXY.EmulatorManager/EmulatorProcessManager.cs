@@ -201,8 +201,13 @@ public sealed class EmulatorProcessManager : IDisposable
         args.Add("-feature");
         args.Add("KeycodeForwarding");
 
-        // Note: FPS limiting is enforced guest-side by the display refresh rate configured in the AVD
-        // config and host-side by the renderer's vsync; the emulator has no dedicated fps flag.
+        // Display refresh rate. The emulator has no "-fps" flag; a guest cannot draw more frames
+        // than its display refreshes, so the refresh rate IS the FPS ceiling. -vsync-rate tells the
+        // emulator (and through it the guest display) the rate to run at — passing it is what makes
+        // 90/120/144/240 Hz selections real instead of cosmetic.
+        args.Add("-vsync-rate");
+        args.Add(instance.RefreshRate.ToString());
+
         return args;
     }
 
