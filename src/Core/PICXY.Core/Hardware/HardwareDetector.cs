@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Runtime.Intrinsics.X86;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
@@ -27,6 +28,8 @@ public sealed record HardwareSnapshot
     public bool AehdAvailable { get; init; }
     /// <summary>Intel VT-x / AMD-V is switched on in the firmware (BIOS/UEFI).</summary>
     public bool VirtualizationFirmwareEnabled { get; init; }
+    /// <summary>The processor itself supports Intel VT-x (VMX) or AMD-V (SVM).</summary>
+    public bool CpuSupportsHardwareVirtualization { get; init; }
     /// <summary>True when the emulator can run with a CPU accelerator (WHPX or AEHD).</summary>
     public bool AccelerationAvailable => WhpxAvailable || AehdAvailable;
     /// <summary>Human-readable accelerator name, for logs and the Diagnostics report.</summary>
@@ -63,6 +66,54 @@ public sealed class HardwareDetector : IHardwareAdvisor
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    // ── Native CPU / firmware virtualization probes ─────────────────────────────
+    // These answer in microseconds and need no PowerShell, no elevation and no WMI. The old code
+    // asked PowerShell (Get-CimInstance Win32_Processor ... VirtualizationFirmwareEnabled) with a
+    // 4-second timeout: on a busy machine the process was killed before it answered, the value came
+    // back empty and PICXY told the user that VT-x was off in the firmware when it was actually on.
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsProcessorFeaturePresent(uint processorFeature);
+
+    /// <summary>PROCESSOR_FEATURE_ID.PF_VIRT_FIRMWARE_ENABLED (documented, Windows 8+).</summary>
+    private const uint PF_VIRT_FIRMWARE_ENABLED = 21;
+
+    public sealed record CpuVirtualizationProbe(bool CpuSupportsHardwareVirtualization, bool FirmwareEnabled, bool HypervisorPresent);
+    private CpuVirtualizationProbe? _cpuProbe;
+
+    /// <summary>
+    /// One CPUID call + one kernel32 call:
+    ///  · leaf 1 ECX bit 5  – Intel VMX (VT-x) supported by the processor
+    ///  · ext leaf 0x80000001 ECX bit 2 – AMD SVM supported by the processor
+    ///  · leaf 1 ECX bit 31 – a hypervisor (Hyper-V / VBS / VMware) is running right now
+    ///  · PF_VIRT_FIRMWARE_ENABLED – the firmware (BIOS/UEFI) has virtualization switched on
+    /// </summary>
+    private CpuVirtualizationProbe ProbeCpuVirtualization()
+    {
+        if (_cpuProbe is not null) return _cpuProbe;
+
+        bool vmx = false, svm = false, hypervisor = false, firmware = false;
+        try
+        {
+            if (X86Base.IsSupported)
+            {
+                var (_, _, ecx1, _) = X86Base.CpuId(1, 0);
+                vmx = (ecx1 & (1 << 5)) != 0;
+                hypervisor = (ecx1 & unchecked((int)(1u << 31))) != 0;
+
+                var (_, _, ecxExt, _) = X86Base.CpuId(unchecked((int)0x80000001), 0);
+                svm = (ecxExt & (1 << 2)) != 0;
+            }
+        }
+        catch (Exception ex) { _logger.Debug("Hardware", $"CPUID probe failed: {ex.Message}"); }
+
+        try { firmware = IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED); }
+        catch (Exception ex) { _logger.Debug("Hardware", $"IsProcessorFeaturePresent failed: {ex.Message}"); }
+
+        _cpuProbe = new CpuVirtualizationProbe(vmx || svm, firmware, hypervisor);
+        return _cpuProbe;
+    }
 
     // ── Windows Hypervisor Platform availability ────────────────────────────────
     // WinHvPlatform.dll is present whenever the "Windows Hypervisor Platform" optional feature is
@@ -110,6 +161,13 @@ public sealed class HardwareDetector : IHardwareAdvisor
 
     public HardwareDetector(IAppLogger logger) => _logger = logger;
 
+    /// <summary>
+    /// Drops the cached snapshot. Call after installing a driver or enabling a Windows feature:
+    /// the cache lives for the whole session, so without this the UI kept showing "no accelerator"
+    /// even after AEHD had been installed and was running.
+    /// </summary>
+    public void Invalidate() => _cached = null;
+
     public async Task<HardwareSnapshot> DetectAsync(CancellationToken ct = default)
     {
         if (_cached is not null) return _cached;
@@ -120,6 +178,7 @@ public sealed class HardwareDetector : IHardwareAdvisor
 
     private HardwareSnapshot DetectCore(CancellationToken ct)
     {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var is64Bit = Environment.Is64BitOperatingSystem;
         var arch = RuntimeInformation.OSArchitecture.ToString();
         var totalRam = GetTotalPhysicalMemory();
@@ -142,14 +201,22 @@ public sealed class HardwareDetector : IHardwareAdvisor
         }
         catch (Exception ex) { _logger.Warn("Hardware", $"Registry OS read failed: {ex.Message}"); }
 
-        var cpu = DetectCpu(is64Bit, arch);
+        var probe = ProbeCpuVirtualization();
+        var cpu = DetectCpu(is64Bit, arch, probe.CpuSupportsHardwareVirtualization);
         var gpus = DetectGpus();
         var storage = DetectFreeStorage();
         var (hypervisor, whpx) = DetectVirtualization();
         var aehd = ProbeAehdDriver();
-        var firmwareVt = DetectFirmwareVirtualization();
+        // The native PF_VIRT_FIRMWARE_ENABLED flag is authoritative when it says yes, and also
+        // answers instantly. The WMI query (a PowerShell round-trip with a 4 s cap) is only used
+        // when the native flag is false AND no hypervisor is running, and its answer is cached for
+        // the process lifetime because it cannot change without a reboot.
+        var firmwareVt = probe.FirmwareEnabled
+                         || (!probe.HypervisorPresent && FirmwareVirtualizationFromWmi());
+        hypervisor |= probe.HypervisorPresent;
+        if (!whpx && hypervisor) whpx = ProbeWhpxApi();
 
-        _logger.Info("Hardware", $"Detected {osDescription} (build {build}), {cpu.Model} ({cpu.LogicalCores} cores), {totalRam / 1024 / 1024} MB RAM, {gpus.Count} GPU(s), WHPX={whpx}, AEHD={aehd}, HypervisorPresent={hypervisor}, VirtualizationFirmwareEnabled={firmwareVt}");
+        _logger.Info("Hardware", $"Detected {osDescription} (build {build}), {cpu.Model} ({cpu.LogicalCores} cores), {totalRam / 1024 / 1024} MB RAM, {gpus.Count} GPU(s) | CPU supports VT-x/AMD-V={probe.CpuSupportsHardwareVirtualization}, VT-x/AMD-V in firmware={firmwareVt}, hypervisor running={hypervisor}, WHPX={whpx}, AEHD={aehd} | probe took {sw.ElapsedMilliseconds} ms");
 
         return new HardwareSnapshot
         {
@@ -163,11 +230,12 @@ public sealed class HardwareDetector : IHardwareAdvisor
             WhpxAvailable = whpx,
             AehdAvailable = aehd,
             VirtualizationFirmwareEnabled = firmwareVt,
+            CpuSupportsHardwareVirtualization = probe.CpuSupportsHardwareVirtualization,
             IsWindows11 = isWin11
         };
     }
 
-    private CpuInfo DetectCpu(bool is64Bit, string arch)
+    private CpuInfo DetectCpu(bool is64Bit, string arch, bool cpuSupportsVt)
     {
         string model = "Unknown CPU";
         int physical = 0;
@@ -190,9 +258,9 @@ public sealed class HardwareDetector : IHardwareAdvisor
         var logical = Environment.ProcessorCount;
         if (physical <= 0) physical = logical;
 
-        // SLAT (VT-x/AMD-V with EPT/NPT) is required for WHPX. On x64 Windows, HypervisorPresent
-        // or the VMM MSR is the reliable indicator; firmware-level flags are unreliable in VMs.
-        var virtualization = is64Bit && arch is "X64" or "Arm64";
+        // The definitive answer is the CPUID VMX/SVM capability of the processor itself; the old
+        // heuristic ("64-bit Windows") pretended every x64 machine could virtualise.
+        var virtualization = is64Bit && (cpuSupportsVt || arch is "Arm64");
         string? note = null;
         if (!is64Bit) { virtualization = false; note = "WHPX requires a 64-bit Windows installation."; }
 
@@ -257,6 +325,11 @@ public sealed class HardwareDetector : IHardwareAdvisor
         foreach (var v in hyperValue ?? [])
             if (bool.TryParse(v, out var b)) hypervisor |= b;
 
+        // CPUID leaf 1 ECX bit 31 is the architectural "a hypervisor is running" flag: instant and
+        // independent of WMI/PowerShell.
+        try { if (X86Base.IsSupported && (X86Base.CpuId(1, 0).Ecx & unchecked((int)(1u << 31))) != 0) hypervisor = true; }
+        catch { /* optional */ }
+
         // The Windows Hypervisor Platform optional feature (needed by the Android Emulator when Hyper-V is active).
         // 1. The real API probe: no elevation, no PowerShell, no guessing.
         if (ProbeWhpxApi()) whpx = true;
@@ -300,7 +373,20 @@ public sealed class HardwareDetector : IHardwareAdvisor
         catch { return false; }
     }
 
-    /// <summary>Intel VT-x / AMD-V enabled in firmware (BIOS/UEFI), read from CIM.</summary>
+    /// <summary>
+    /// Slow CIM/WMI fallback for "Intel VT-x / AMD-V enabled in firmware". Only consulted when the
+    /// native PF_VIRT_FIRMWARE_ENABLED probe says no (it returns false while a hypervisor is running,
+    /// in which case the WMI value is also false — the caller ORs the two together).
+    /// </summary>
+    private static bool? _firmwareFromWmi;
+
+    private static bool FirmwareVirtualizationFromWmi()
+    {
+        if (_firmwareFromWmi is not null) return _firmwareFromWmi.Value;
+        _firmwareFromWmi = DetectFirmwareVirtualization();
+        return _firmwareFromWmi.Value;
+    }
+
     private static bool DetectFirmwareVirtualization()
     {
         try

@@ -163,7 +163,8 @@ light.exe build/wix/PICXY.wixobj -o PICXY-Android-Emulator-Setup-x64.msi
 | Update-only zip | ✅ published with every release — 93 MB, app files only, no engine |
 | Offline Android engine | ✅ Android Emulator + ADB + Android 14 system image bundled in `app\engine\` |
 | Real Android boot | ✅ official Android Emulator engine; needs WHPX **or** the bundled AEHD driver (one-click install in Diagnostics) |
-| CPU accelerator installer | ✅ Diagnostics → **Install acceleration driver (AEHD)** — Google's 176 KB driver, bundled, elevated install, live `sc query aehd` status |
+| CPU accelerator installer | ✅ **automatic on Start** — Google's 176 KB AEHD driver is bundled and installed by PICXY (one UAC prompt); if Hyper-V is active the Windows Hypervisor Platform feature is enabled with DISM instead. Also available from Diagnostics |
+| Hardware detection | ✅ native: CPUID (VMX/SVM + hypervisor bit), `IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED)`, `WHvGetCapability`, registry — no PowerShell, no WMI timeout, no false "VT-x is off" |
 | Emulator diagnostics | ✅ every `FATAL` / `ERROR` line from `emulator.exe` is captured into `app.log` and the instance console |
 
 Not yet done in v0.1: on-screen key-mapping overlay, GPU-utilisation/temperature display,

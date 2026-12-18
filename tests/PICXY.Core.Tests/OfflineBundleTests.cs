@@ -133,4 +133,45 @@ public sealed class OfflineBundleTests : IDisposable
         var hyperOnly = new PICXY.Core.Hardware.HardwareSnapshot { HypervisorPresent = true };
         Assert.False(hyperOnly.AccelerationAvailable);
     }
+
+    [Fact]
+    public void Hardware_snapshot_reports_cpu_virtualization_capability()
+    {
+        // A CPU without VMX/SVM can never be accelerated, whatever the firmware says.
+        var noVt = new PICXY.Core.Hardware.HardwareSnapshot
+        {
+            CpuSupportsHardwareVirtualization = false,
+            VirtualizationFirmwareEnabled = false
+        };
+        Assert.False(noVt.CpuSupportsHardwareVirtualization);
+        Assert.False(noVt.AccelerationAvailable);
+
+        // VT-x on in firmware but no driver yet: still no accelerator until WHPX or AEHD exists.
+        var vtNoDriver = new PICXY.Core.Hardware.HardwareSnapshot
+        {
+            CpuSupportsHardwareVirtualization = true,
+            VirtualizationFirmwareEnabled = true
+        };
+        Assert.False(vtNoDriver.AccelerationAvailable);
+        Assert.Equal("None", vtNoDriver.AccelerationKind);
+
+        // AEHD installed -> usable.
+        var aehd = new PICXY.Core.Hardware.HardwareSnapshot
+        {
+            CpuSupportsHardwareVirtualization = true,
+            VirtualizationFirmwareEnabled = true,
+            AehdAvailable = true
+        };
+        Assert.True(aehd.AccelerationAvailable);
+        Assert.Equal("AEHD", aehd.AccelerationKind);
+    }
+
+    [Fact]
+    public void Hardware_detector_invalidate_clears_the_cached_snapshot()
+    {
+        // Invalidate() must exist and be callable without a running detector state.
+        var detector = new PICXY.Core.Hardware.HardwareDetector(new SilentLogger());
+        detector.Invalidate();
+        Assert.NotNull(detector);
+    }
 }

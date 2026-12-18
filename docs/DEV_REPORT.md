@@ -259,6 +259,64 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4i. "VT-x in firmware: off" was a false negative — and the accelerator is now installed automatically (alpha.43)
+
+The user's report: the new message said `WHPX=False, AEHD=False, hypervisor present: no, VT-x in firmware: off`
+although the CPU (i3-9100F) has VT-x. Two real bugs and one product gap were found.
+
+### 1. The firmware flag was read through a 4-second PowerShell call
+
+`VirtualizationFirmwareEnabled` came from `Get-CimInstance Win32_Processor` inside a PowerShell child
+process that the detector killed after 4000 ms. On a loaded machine the process never answered, the
+value came back empty and PICXY reported "VT-x switched OFF in firmware" — a false negative that
+told the user to change a BIOS setting that was already correct.
+
+`HardwareDetector` now answers the whole question natively, in microseconds, with no PowerShell,
+no WMI and no elevation:
+
+| Signal | Source |
+| :--- | :--- |
+| CPU supports VT-x / AMD-V | `CPUID` leaf 1 ECX bit 5 (`VMX`) / leaf `0x80000001` ECX bit 2 (`SVM`) via `X86Base.CpuId` |
+| A hypervisor is running | `CPUID` leaf 1 ECX bit 31 |
+| Firmware virtualization enabled | `IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED = 21)` |
+| WHPX available | `WHvGetCapability(WHvCapabilityCodeHypervisorPresent)` (unchanged) |
+| AEHD available | `HKLM\SYSTEM\CurrentControlSet\Services\aehd` |
+
+The WMI query survives only as a fallback for the one case where the native flag is meaningless (it
+returns false while a hypervisor is running), and its answer is cached for the process lifetime. The
+snapshot log line now ends with the probe duration.
+
+### 2. The hardware snapshot was cached for the whole session
+
+`HardwareDetector._cached` and `AppServices.HostHardware` were never invalidated, so after a driver
+install or a Windows feature change the app kept reporting the old state. `HardwareDetector.Invalidate()`
+and `AppServices.RefreshHardwareAsync()` were added; `InstanceService.StartAsync` now refreshes before
+the accelerator check, and `Diagnostics` re-reads after every install.
+
+### 3. The accelerator is installed by PICXY itself
+
+New `PICXY.EmulatorManager.AcceleratorInstaller`:
+
+* stages the bundled driver (`app\engine\tools\aehd`) into the app cache,
+* runs Google's `silent_install.bat` elevated (one UAC prompt, output captured to a log file),
+* starts the service if it is registered but stopped, verifies with `sc query aehd` → `STATE 4`,
+* reports `Success / ServiceRegistered / ServiceRunning / RebootRequired` plus the log tail.
+
+`InstanceService.StartAsync` no longer refuses to start when there is no accelerator. It:
+
+1. installs AEHD (no reboot required) and continues the boot if it comes up;
+2. if Hyper-V/VBS is running (AEHD cannot load there) it enables the **Windows Hypervisor Platform**
+   feature with `dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart`
+   through the same elevated path and tells the user to reboot;
+3. only if VT-x is really off in the firmware (or the CPU has no VMX/SVM at all) does it stop, with a
+   message that names the exact BIOS switch and nothing else.
+
+The "Action failed" dialog in My Devices gained an **Install AEHD driver now** button for accelerator
+messages, and `HardwareSnapshot` exposes `CpuSupportsHardwareVirtualization` so Diagnostics can show
+the CPU capability, the firmware flag, the hypervisor state, WHPX and AEHD as separate rows.
+
+Tests: **60/60** (new: CPU capability vs firmware flag vs AEHD matrix, cache invalidation).
+
 ## 4h. Root cause of the 0xC0000005 exit — no CPU accelerator, and a silent output bug (alpha.38)
 
 Reported again after alpha.37: `emulator.exe` still exited with `-1073741819` (`0xC0000005`) one second

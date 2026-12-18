@@ -317,19 +317,23 @@ jobs:
                unpacked once on first launch (~1 minute).
             3. Create a device and press Start.
 
-            ### CPU acceleration — read this before pressing Start
-            The Android emulator needs a hardware CPU accelerator. PICXY supports both and reports
-            exactly which one is active in **Diagnostics**:
-            - **WHPX** — the Windows Hypervisor Platform API (needs that Windows optional feature plus
-              an active hypervisor: Hyper-V / VBS).
+            ### CPU acceleration — automatic now
+            The Android emulator needs a hardware CPU accelerator. PICXY supports both and installs the
+            missing one for you:
             - **AEHD** — Google's Android Emulator Hypervisor Driver, bundled inside the product (176 KB,
-              no download). It needs Intel VT-x / AMD-V enabled in the BIOS and does **not** need Hyper-V.
-              Install it from **Diagnostics → Install acceleration driver (AEHD)** (administrator prompt),
-              then reboot.
+              no download). It works with Intel VT-x / AMD-V enabled in the BIOS and does **not** need
+              Hyper-V. **Pressing Start installs it automatically** (one administrator prompt) and then
+              boots the device — no manual step, no "Action failed" dead end.
+            - **WHPX** — the Windows Hypervisor Platform API (needs that optional Windows feature plus an
+              active hypervisor: Hyper-V / VBS). Used automatically when it is available.
 
-            Diagnostics now also shows **VT-x / AMD-V in firmware** and **Hypervisor present**, so the
-            missing step is always visible. Without either accelerator the instance is not started at all
-            — with a message that says what to enable, instead of an emulator crash.
+            Diagnostics shows the full chain: **Processor supports VT-x / AMD-V** (read straight from the
+            CPU registers with CPUID), **VT-x / AMD-V in firmware**, **Hypervisor present**, **WHPX**,
+            **AEHD** and **Acceleration that will be used**. The hardware snapshot is re-read on every
+            Start, so installing the driver never requires restarting PICXY.
+
+            If the driver cannot be started, the cause is named exactly: VT-x switched off in the BIOS, or
+            Hyper-V / Memory Integrity holding the CPU virtualization extensions.
 
             ### Updating an existing install (93 MB instead of 1.6 GB)
             `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application, the

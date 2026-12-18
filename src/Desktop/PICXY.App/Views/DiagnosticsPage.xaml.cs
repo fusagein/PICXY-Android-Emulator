@@ -143,65 +143,14 @@ public sealed partial class DiagnosticsPage : UserControl
     private async void OnInstallAehdClick(object sender, RoutedEventArgs e)
     {
         if (_services is null || _busy) return;
-        // The installed copy under tools\aehd is used when present; otherwise the bundled copy
-        // (app\engine\tools\aehd) is installed on the fly, so the button also works on a machine
-        // whose engine was provisioned by an earlier release (where tools\aehd does not exist yet).
-        var aehdDir = Path.Combine(_services.Paths.ToolsRoot, "aehd");
-        var bundledAehd = _services.Bundle.BundleRoot is { } root ? Path.Combine(root, "tools", "aehd") : null;
-        if (!File.Exists(Path.Combine(aehdDir, "silent_install.bat")))
-        {
-            if (bundledAehd is null || !File.Exists(Path.Combine(bundledAehd, "silent_install.bat")))
-            {
-                EngineLogText.Text = "The AEHD package is not present in this build. Re-extract the product (or the update zip) over the PICXY folder to restore app\\engine\\tools\\aehd.";
-                return;
-            }
-            EngineLogText.Text = "Copying the AEHD driver package from the bundled engine…";
-            try
-            {
-                Directory.CreateDirectory(aehdDir);
-                foreach (var file in Directory.GetFiles(bundledAehd))
-                    File.Copy(file, Path.Combine(aehdDir, Path.GetFileName(file)), overwrite: true);
-            }
-            catch (Exception ex)
-            {
-                EngineLogText.Text = "Could not copy the AEHD package: " + ex.Message;
-                return;
-            }
-        }
-        var installer = Path.Combine(aehdDir, "silent_install.bat");
-        if (!File.Exists(installer))
-        {
-            EngineLogText.Text = "The AEHD installer script is missing from the package.";
-            return;
-        }
-
         _busy = true;
         try
         {
-            // The driver installs a kernel service: it always needs elevation. Start an elevated
-            // console in the AEHD folder and wait for it, so the result can be reported here.
-            EngineLogText.Text = "Installing the Android Emulator Hypervisor Driver (administrator prompt)…";
-            var psi = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                Arguments = $"/c \"{installer}\"",
-                WorkingDirectory = aehdDir,
-                Verb = "runas",
-                UseShellExecute = true,
-                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
-            };
-            using var proc = System.Diagnostics.Process.Start(psi);
-            if (proc is not null) await proc.WaitForExitAsync();
-
-            var state = await Task.Run(() => QueryAehdState());
-            EngineLogText.Text = state is null
-                ? "The installer finished but the 'aehd' service was not found. Check that Intel VT-x / AMD-V is enabled in firmware and Hyper-V is off."
-                : $"AEHD service: {state}. Hardware acceleration is now available — restart the instance.";
+            EngineLogText.Text = "Installing the Android Emulator Hypervisor Driver (one administrator prompt)…";
+            var result = await _services.Accelerator.InstallAsync();
+            EngineLogText.Text = result.Message;
+            _services.Logger.Info("AEHD", $"{result.Message} (registered={result.ServiceRegistered}, running={result.ServiceRunning})");
             await RefreshAsync();
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            EngineLogText.Text = "The installation was cancelled (administrator rights are required to install the AEHD driver).";
         }
         catch (Exception ex)
         {
@@ -298,12 +247,18 @@ public sealed partial class DiagnosticsPage : UserControl
         Line("CPU accelerator (AEHD)", hardware.AehdAvailable ? "Installed and usable" : "Not installed",
             hardware.AehdAvailable
                 ? "Google's Android Emulator Hypervisor Driver will accelerate the emulator without Hyper-V."
-                : "Install it with 'Install acceleration driver (AEHD)' above - it works with VT-x/AMD-V and does not require Hyper-V. Requires administrator rights and a reboot.");
+                : "Pressing Start installs it automatically (one administrator prompt). It needs VT-x/AMD-V and does not need Hyper-V.");
         Line("Hypervisor present", hardware.HypervisorPresent ? "Yes (Hyper-V / VBS active)" : "No");
+        Line("Processor supports VT-x / AMD-V", hardware.CpuSupportsHardwareVirtualization ? "Yes" : "No",
+            hardware.CpuSupportsHardwareVirtualization
+                ? "Read straight from the processor (CPUID): this CPU can virtualise."
+                : "This processor reports no VMX/SVM capability — hardware acceleration is impossible on it.");
         Line("VT-x / AMD-V in firmware", hardware.VirtualizationFirmwareEnabled ? "Enabled" : "Disabled",
             hardware.VirtualizationFirmwareEnabled
                 ? "Virtualization is switched on in the BIOS/UEFI."
-                : "Enable 'Intel Virtualization Technology' (VT-x) or 'SVM Mode' in your BIOS/UEFI setup. No accelerator can work without it.");
+                : hardware.HypervisorPresent
+                    ? "A hypervisor is running, which hides the firmware flag; the value is not conclusive here."
+                    : "Enable 'Intel Virtualization Technology' (VT-x) or 'SVM Mode' in your BIOS/UEFI setup. No accelerator can work without it.");
         Line("Acceleration that will be used", hardware.AccelerationKind,
             hardware.AccelerationAvailable ? "The emulator will start with hardware acceleration." : "No accelerator: the emulator cannot boot until WHPX or AEHD is available.");
 
@@ -328,7 +283,7 @@ public sealed partial class DiagnosticsPage : UserControl
         if (!_services!.Engine.IsEmulatorInstalled)
             Item("1 · Engine missing", "Click 'Install emulator engine' above. It downloads the official Android Emulator from dl.google.com and verifies its SHA-1.");
         if (!hardware.AccelerationAvailable)
-            Item("2 · No CPU accelerator", "The Android emulator cannot boot an x86_64 image without a hardware accelerator. Step 1: enable Intel VT-x / AMD-V in firmware (BIOS) if the line above says Disabled. Step 2: click 'Install acceleration driver (AEHD)' above (administrator rights, then reboot) - or enable 'Windows Hypervisor Platform' in 'Turn Windows features on or off' and reboot.");
+            Item("2 · No CPU accelerator yet", "Press Start on the device: PICXY installs Google's AEHD driver for you (one administrator prompt) and continues booting. If it reports that the service could not start, enable 'Intel Virtualization Technology' (VT-x) / 'SVM Mode' in the BIOS or turn Hyper-V / Memory Integrity off, reboot, then press Start again.");
         if (hardware.TotalRamMegabytes < 8192)
             Item("3 · Low system memory", "8 GB or more is recommended. Use 1536–2048 MB per instance and run one device at a time.");
         if (hardware.Gpus.Count == 1 && hardware.Gpus[0].Name.Contains("Basic", StringComparison.OrdinalIgnoreCase))

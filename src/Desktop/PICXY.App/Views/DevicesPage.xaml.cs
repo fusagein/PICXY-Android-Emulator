@@ -322,15 +322,43 @@ public sealed partial class DevicesPage : UserControl
 
     private async Task ShowMessageAsync(string title, string message)
     {
+        // When the message is about the missing CPU accelerator, offer to fix it on the spot instead
+        // of only saying "OK": the AEHD driver ships inside the product, so the dialog gets a real
+        // "Install acceleration driver" button that installs it and reports the result.
+        var needsAccelerator = message.Contains("CPU accelerator", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("AEHD", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("VT-x", StringComparison.OrdinalIgnoreCase);
+
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             Title = title,
             Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
-            CloseButtonText = "OK",
+            CloseButtonText = "Close",
             RequestedTheme = ElementTheme.Dark
         };
-        await dialog.ShowAsync();
+        if (needsAccelerator && _services is not null)
+        {
+            dialog.PrimaryButtonText = "Install AEHD driver now";
+            dialog.DefaultButton = ContentDialogButton.Primary;
+        }
+
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary || _services is null || !needsAccelerator) return;
+
+        try
+        {
+            MainWindowInstance?.SetStatus("Installing the AEHD acceleration driver…");
+            var install = await _services.Accelerator.InstallAsync();
+            await _services.RefreshHardwareAsync();
+            _services.Logger.Info("AEHD", install.Message);
+            await ShowMessageAsync(install.Success ? "Acceleration driver installed" : "Acceleration driver", install.Message);
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Error("AEHD", "Installation failed", ex);
+            await ShowMessageAsync("Acceleration driver", ex.Message);
+        }
     }
 
     private static string Sanitize(string name)

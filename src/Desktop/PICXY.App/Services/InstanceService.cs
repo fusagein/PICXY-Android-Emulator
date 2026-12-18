@@ -201,26 +201,54 @@ public sealed class InstanceService
             _services.Logger.Info("Instances", $"Re-enabled hardware acceleration for '{instance.Name}': software CPU emulation cannot boot this image.");
         }
 
+        // ── CPU accelerator: install it on demand, never fail with a dead end ────────────────
+        // The Android emulator cannot boot an x86_64 image without a hardware accelerator, and the
+        // only two accelerators on Windows are WHPX (a Windows optional feature + Hyper-V) and
+        // Google's AEHD driver (works without Hyper-V, ships inside the product). When neither is
+        // present PICXY installs one itself — AEHD first (no reboot needed), then the WHPX feature —
+        // and continues with the boot. The user never has to leave the app.
         {
-            var hardware = await _services.Hardware.DetectAsync().ConfigureAwait(false);
+            var hardware = await _services.RefreshHardwareAsync().ConfigureAwait(false);
             if (!hardware.AccelerationAvailable)
             {
-                // Two distinct situations, two distinct fixes:
-                //  - Hyper-V / VBS is active (HypervisorPresent) but the Windows Hypervisor Platform
-                //    feature is off -> the emulator gets no WHPX and cannot start.
-                //  - no hypervisor at all and VT-x/AMD-V is off in firmware -> nothing can accelerate
-                //    until it is enabled; the bundled AEHD driver then gives the emulator an accelerator
-                //    without Hyper-V.
-                var fix = hardware.HypervisorPresent
-                    ? "Turn on 'Windows Hypervisor Platform' in 'Turn Windows features on or off' and reboot, or open Diagnostics and click 'Install acceleration driver (AEHD)'."
-                    : hardware.VirtualizationFirmwareEnabled
-                        ? "Open Diagnostics and click 'Install acceleration driver (AEHD)' - it needs administrator rights and one reboot."
-                        : "Intel VT-x / AMD-V is switched OFF in your firmware (BIOS): enable 'Intel Virtualization Technology' (VT-x) / 'SVM Mode', save and reboot. Then open Diagnostics and click 'Install acceleration driver (AEHD)'.";
-                throw new InvalidOperationException(
-                    $"'{instance.Name}' cannot start: this PC has no usable CPU accelerator " +
-                    $"(WHPX={hardware.WhpxAvailable}, AEHD={hardware.AehdAvailable}, hypervisor present: {(hardware.HypervisorPresent ? "yes" : "no")}, " +
-                    $"VT-x in firmware: {(hardware.VirtualizationFirmwareEnabled ? "on" : "off")}). {fix} " +
-                    "Software emulation is not an alternative: an x86_64 image does not boot in that mode on Windows.");
+                if (!hardware.CpuSupportsHardwareVirtualization)
+                {
+                    throw new InvalidOperationException(
+                        $"'{instance.Name}' cannot start: this processor reports no Intel VT-x / AMD-V capability, " +
+                        "so no hardware CPU accelerator can exist on this machine.");
+                }
+
+                BootProgress?.Invoke("Installing the CPU accelerator (AEHD driver)…");
+                _services.Logger.Info("Instances", "No WHPX and no AEHD: installing the bundled AEHD driver before starting the instance.");
+                var install = await _services.Accelerator.InstallAsync().ConfigureAwait(false);
+                _services.Logger.Info("Accelerator", $"AEHD install: success={install.Success}, registered={install.ServiceRegistered}, running={install.ServiceRunning}, reboot={install.RebootRequired}. {install.Message}");
+                BootProgress?.Invoke(install.Message);
+
+                hardware = await _services.RefreshHardwareAsync().ConfigureAwait(false);
+                if (!hardware.AccelerationAvailable)
+                {
+                    // AEHD did not come up. Two possible reasons, each with exactly one fix:
+                    //  a) Hyper-V / VBS is running: WHPX is then the right accelerator -> enable the feature.
+                    //  b) VT-x/AMD-V is switched off in the firmware: nothing can be installed until
+                    //     the user turns it on in the BIOS.
+                    if (hardware.HypervisorPresent)
+                    {
+                        BootProgress?.Invoke("AEHD is unavailable while Hyper-V is active — enabling the Windows Hypervisor Platform (WHPX) feature…");
+                        var whpx = await _services.Accelerator.EnableWhpxFeatureAsync().ConfigureAwait(false);
+                        _services.Logger.Info("Accelerator", $"WHPX feature enable: success={whpx.Success}, reboot={whpx.RebootRequired}. {whpx.Message}");
+                        throw new InvalidOperationException($"'{instance.Name}' cannot start yet. {whpx.Message}");
+                    }
+
+                    if (!hardware.VirtualizationFirmwareEnabled)
+                    {
+                        throw new InvalidOperationException(
+                            $"'{instance.Name}' cannot start yet: Intel VT-x / AMD-V is switched OFF in the firmware (BIOS). " +
+                            "Enable 'Intel Virtualization Technology' (VT-x) / 'SVM Mode' in the BIOS setup, save and reboot. " +
+                            "PICXY installs the AEHD driver automatically on the next Start — nothing else is needed.");
+                    }
+
+                    throw new InvalidOperationException($"'{instance.Name}' cannot start yet. {install.Message}");
+                }
             }
         }
 

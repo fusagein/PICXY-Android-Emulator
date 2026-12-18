@@ -29,6 +29,7 @@ public sealed class AppServices : IDisposable
     public InstanceService Instances { get; }
     public FirstRunProvisioner Provisioner { get; }
     public OfflineBundle Bundle { get; }
+    public AcceleratorInstaller Accelerator { get; }
 
     /// <summary>Hardware probe result, loaded lazily once and shared by the whole app.</summary>
     public HardwareSnapshot? HostHardware { get; private set; }
@@ -54,6 +55,7 @@ public sealed class AppServices : IDisposable
         Monitor = new PerformanceMonitor(Adb);
         Instances = new InstanceService(this);
         Bundle = new OfflineBundle(Paths, Logger);
+        Accelerator = new AcceleratorInstaller(Paths, Logger, Bundle.BundleRoot);
         Provisioner = new FirstRunProvisioner(this);
 
         Emulators.ProcessExited += info => Instances.HandleProcessExit(info);
@@ -65,6 +67,18 @@ public sealed class AppServices : IDisposable
     public async Task<HardwareSnapshot> DetectHardwareAsync()
     {
         HostHardware ??= await Hardware.DetectAsync().ConfigureAwait(false);
+        return HostHardware;
+    }
+
+    /// <summary>
+    /// Re-reads the hardware state from scratch (driver installed, Windows feature enabled, reboot).
+    /// The snapshot is cached for the whole session, so without a refresh the app kept reporting
+    /// "no CPU accelerator" after AEHD had been installed and was already running.
+    /// </summary>
+    public async Task<HardwareSnapshot> RefreshHardwareAsync()
+    {
+        Hardware.Invalidate();
+        HostHardware = await Hardware.DetectAsync().ConfigureAwait(false);
         return HostHardware;
     }
 
