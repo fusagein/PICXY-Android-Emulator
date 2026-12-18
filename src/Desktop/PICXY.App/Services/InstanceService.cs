@@ -191,7 +191,16 @@ public sealed class InstanceService
         var errors = instance.Validate();
         if (errors.Count > 0) throw new InvalidDataException(string.Join(" ", errors));
 
-        if (instance.UseHardwareAcceleration)
+        // Every instance needs a CPU accelerator: software CPU emulation (TCG) cannot boot an x86_64
+        // Android image on Windows with emulator 37.x - QEMU aborts with an access violation. Instances
+        // created by earlier builds were saved with the switch off whenever WHPX was missing, so the
+        // flag is repaired instead of letting those devices fail forever.
+        if (!instance.UseHardwareAcceleration)
+        {
+            instance.UseHardwareAcceleration = true;
+            _services.Logger.Info("Instances", $"Re-enabled hardware acceleration for '{instance.Name}': software CPU emulation cannot boot this image.");
+        }
+
         {
             var hardware = await _services.Hardware.DetectAsync().ConfigureAwait(false);
             if (!hardware.AccelerationAvailable)
@@ -208,22 +217,11 @@ public sealed class InstanceService
                         ? "Open Diagnostics and click 'Install acceleration driver (AEHD)' - it needs administrator rights and one reboot."
                         : "Intel VT-x / AMD-V is switched OFF in your firmware (BIOS): enable 'Intel Virtualization Technology' (VT-x) / 'SVM Mode', save and reboot. Then open Diagnostics and click 'Install acceleration driver (AEHD)'.";
                 throw new InvalidOperationException(
-                    $"'{instance.Name}' asks for hardware acceleration, but this PC has no usable CPU accelerator " +
-                    $"(WHPX={hardware.WhpxAvailable}, AEHD={hardware.AehdAvailable}, hypervisor present: {(hardware.HypervisorPresent ? "yes" : "no")}). {fix} " +
+                    $"'{instance.Name}' cannot start: this PC has no usable CPU accelerator " +
+                    $"(WHPX={hardware.WhpxAvailable}, AEHD={hardware.AehdAvailable}, hypervisor present: {(hardware.HypervisorPresent ? "yes" : "no")}, " +
+                    $"VT-x in firmware: {(hardware.VirtualizationFirmwareEnabled ? "on" : "off")}). {fix} " +
                     "Software emulation is not an alternative: an x86_64 image does not boot in that mode on Windows.");
             }
-        }
-
-        if (!instance.UseHardwareAcceleration)
-        {
-            // TCG (-accel off) is kept only as an explicit escape hatch for exotic setups; on Windows
-            // with emulator 37.x an x86_64 API-34 image does not boot in software CPU mode (QEMU
-            // aborts), so refuse with a clear instruction instead of letting the user watch a crash.
-            throw new InvalidOperationException(
-                $"'{instance.Name}' has hardware acceleration switched off. Software CPU emulation cannot boot an " +
-                "x86_64 Android image on Windows, so the instance would only crash. Open Configure, switch 'Hardware " +
-                "acceleration' back on, and make an accelerator available (Diagnostics → 'Install acceleration driver (AEHD)', " +
-                "or enable 'Windows Hypervisor Platform').");
         }
 
         instance.Status = InstanceStatus.Starting;
