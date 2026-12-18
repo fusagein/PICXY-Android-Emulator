@@ -301,13 +301,67 @@ jobs:
               Performance, Multi-Instance, Settings, Diagnostics (100% native XAML — no Electron/WebView2).
             - Offline engine: the official Android Emulator, ADB platform-tools and the Android 14 system
               image are bundled inside the app, so the first device boots without any download.
-            - Emulator engine installer (fallback): downloads the official Android Emulator, ADB platform-tools and
-              Android 13–16 system images from dl.google.com, with SHA-1 verification of the emulator archive.
+            - **One Android release only: Android 14 (API 34, Google APIs, x86_64).**
             - Instance lifecycle: create, start, stop, restart, clone, rename, delete, export/import.
             - ADB integration: package listing, APK install (incl. drag-and-drop), launch, uninstall, screenshots.
             - Real telemetry: CPU/RAM per emulator process, FPS/frame time from SurfaceFlinger, storage usage.
             - Native companion tools: picxy-telemetry (named-pipe IPC), picxy-system, picxy-monitor, picxy-security.
-            - 67 unit tests (.NET) + Rust NIST SHA-256 vectors + C++ IPC protocol tests.
+            - 64 unit tests (.NET) + Rust NIST SHA-256 vectors + C++ IPC protocol tests.
+
+            ### 1. Android 14 is the only Android now
+            The version picker is gone. Every device is Android 14 (API 34, Google APIs, x86_64), the
+            image that ships inside the offline bundle — no "image not installed" dead ends, no 1.6 GB
+            downloads, no unsupported combinations. Devices created by an older build that still point at
+            Android 13/15/16 are moved to the bundled image automatically on Start. Diagnostics shows a
+            single "Android 14 · API 34 · x86_64" row with a *Repair from bundle* button instead of four
+            per-version download buttons.
+
+            ### 2. Performance: what was actually slow, and what changed
+            The emulator was sized for a 2010 netbook and the app itself was competing with it:
+
+            - **vCPUs: 3 → 4 on this class of CPU.** `HardwareDetector` reserved a whole core on any
+              CPU with ≤ 4 threads, so an i3-9100F (4 threads) ran the guest on 3 vCPUs — a flat 25 %
+              throughput loss before Android even started. It now uses all threads up to 8 vCPUs.
+            - **Guest RAM: 4096 → 6144 MB** on a 16 GB host (8192 MB on 32 GB, 3072 MB on 8 GB).
+              Android 14 with Google Play services thrashes below ~4 GB; a thrashing guest is exactly
+              what shows up as "System UI isn't responding".
+            - **Create Device now sizes itself from your hardware** instead of hard-coding 3 cores /
+              4 GB / Auto. A caption next to the button names the values it picked, and
+              "Apply hardware recommendations" still overrides them on demand.
+            - **Post-boot Android tuning** (new, on by default, Settings → Performance can turn it off):
+              on every fresh boot PICXY halves the three Android animation scales
+              (`window_animation_scale`, `transition_animation_scale`, `animator_duration_scale` → 0.5)
+              and sets `hide_error_dialogs=1`, which is what removes the modal
+              **"System UI isn't responding"** box. Animations and that dialog are the two biggest
+              sources of *perceived* lag on an emulator. Both are plain `adb shell settings put`
+              commands — no root, no image edit — and can be reverted in Android's developer options.
+            - **PICXY stopped polling the guest to death.** FPS was read with
+              `adb shell dumpsys SurfaceFlinger --latency` on every telemetry tick (0.5–1 s), i.e. a
+              shell command inside the guest several times a second competing with the guest's own CPU.
+              It is now sampled at most every 3 s; the 4 GB instance directory walk is done at most
+              every 15 s instead of every tick. Host CPU/RAM still refresh on every tick.
+            - **Correct renderer names in `config.ini`.** The AVD file still wrote the retired
+              `angle_indirect` value (the CLI was fixed in alpha.45 but the config file was not), so the
+              emulator failed its renderer lookup, silently fell back to `auto`, and landed on the host
+              GPU path that fails on this driver. `config.ini` now uses the same canonical names as the
+              command line (`swangle` / `swiftshader` / `host` / `auto`).
+            - **Black-screen heuristic tightened** from 22 KB to 8 KB: a live but simple Android screen
+              (notification shade, solid wallpaper) was close enough to the old threshold that a healthy
+              device could be restarted needlessly. A truly dead surface compresses to ~5–8 KB.
+            - `hw.lcd.depth=16` is now written to `config.ini` (16-bit framebuffers are what the
+              emulator's default display path expects; a mismatched depth costs an extra conversion).
+
+            ### 3. The emulator's raw side menus now have a PICXY twin
+            The emulator's own Qt toolbar and Extended Controls window cannot be hidden — emulator 37.4.4
+            has no `-no-toolbar` / `-hide-extended-controls` flag (verified against the binary). So PICXY
+            grew its own **Device controls** surface, built from the app's design tokens (cards, pills,
+            `PicxySecondaryButtonStyle`, `PicxySectionHeaderStyle`, glyph buttons — the same vocabulary as
+            the Devices page), available from **My Devices → Controls** on any running device:
+            Back, Home, Recents, Power, Volume up/down, Rotate and Screenshot, all through
+            `adb shell input keyevent` / `settings put system` — no Extended Controls needed for daily use.
+            The Settings page's rows were also brought onto the PICXY palette (combo, number, text and
+            toggle controls no longer fall back to stock WinUI styling), and the "Default GPU renderer"
+            option list no longer repeats "ANGLE (D3D11)" twice or mis-maps its index onto the enum.
 
             ### Install
             1. Download `PICXY-Android-Emulator-Setup-x64-v0.1.0.msi` (per-user install, no admin required)
@@ -317,79 +371,18 @@ jobs:
                unpacked once on first launch (~1 minute).
             3. Create a device and press Start.
 
-            ### The black window and the warning dialog are fixed
-
-            alpha.44 got the emulator running (`AEHD is operational`, gfxstream on the host GPU), but two
-            things still stood between you and Android:
-
-            **1. A modal "Compatibility Warnings" dialog** — *"Update to Windows Hypervisor Platform
-            (WHPX) … Android Emulator hypervisor driver support ends Jan 1, 2027"*. It is informational
-            (the boot works) and it is shown by the emulator's own Qt window while Android is already
-            booting behind it. PICXY now switches it off for every device before launching: the
-            emulator's settings key `showCompatibilityWarning_<avd>` (and the sibling "never show again"
-            keys) are written to the registry (`HKCU\Software\Android Open Source Project\Emulator`) and
-            to the ini equivalent, and the launch line carries `-no-nested-warnings` and `-no-metrics`.
-
-            **2. A black screen.** Four separate causes, all removed:
-            - PICXY passed `-no-boot-anim` — with the boot animation off the window is a pure black
-              rectangle for the entire first boot. The flag is gone, so you see Android booting.
-            - `quickbootChoice.ini` was never written, so the launcher logged
-              *"Failed to process .ini file … for reading"* on every start. PICXY writes it now.
-            - a fresh device has no `default_boot` snapshot, yet the launcher asked for one. PICXY now
-              checks whether the snapshot exists: the first start is a clean cold boot
-              (`-no-snapshot-load`), and from the second start on the device quick-boots from the
-              snapshot saved on the previous clean shutdown.
-            - `-gpu auto` resolved to the host GPU, where `opengl32sw` is missing and the NVIDIA
-              pbuffer path fails (`Software OpenGL failed`, `wglReleasePbufferDC failed`). The software
-              ladder now starts with **`swangle`** (ANGLE + SwiftShader over D3D11/WARP), then
-              `swiftshader`, `lavapipe`, `software`.
-
-            And a safety net that needs no action from you: after Android reports boot completed, PICXY
-            takes two screenshots 4 s apart. If the picture is flat (a black surface), it switches the
-            device to `swangle` and restarts the emulator once, by itself.
-
-            Also in this build:
-            - the status bar now reports the real boot progress: `emulator-5554 is online — Android is
-              booting…` → `Android is ready.`;
-            - closing the emulator window (exit code 0) is reported as *stopped*, not as a crash;
-            - a device whose Android version has no installed image is moved automatically to the
-              bundled Android 14 image and starts — no dead-end message;
-            - the AVD `.ini` writes `target=android-34` (API level) and every GPU renderer name is one
-              the 37.x binary accepts; a renderer that still fails is retried automatically and the one
-              that worked is remembered;
-            - native crashes report the faulting module from the Windows event log.
-
-            ### CPU acceleration — automatic now
-            The Android emulator needs a hardware CPU accelerator. PICXY supports both and installs the
-            missing one for you:
-            - **AEHD** — Google's Android Emulator Hypervisor Driver, bundled inside the product (176 KB,
-              no download). It works with Intel VT-x / AMD-V enabled in the BIOS and does **not** need
-              Hyper-V. **Pressing Start installs it automatically** (one administrator prompt) and then
-              boots the device — no manual step, no "Action failed" dead end.
-            - **WHPX** — the Windows Hypervisor Platform API (needs that optional Windows feature plus an
-              active hypervisor: Hyper-V / VBS). Used automatically when it is available.
-
-            Diagnostics shows the full chain: **Processor supports VT-x / AMD-V** (read straight from the
-            CPU registers with CPUID), **VT-x / AMD-V in firmware**, **Hypervisor present**, **WHPX**,
-            **AEHD** and **Acceleration that will be used**. The hardware snapshot is re-read on every
-            Start, so installing the driver never requires restarting PICXY.
-
-            If the driver cannot be started, the cause is named exactly: VT-x switched off in the BIOS, or
-            Hyper-V / Memory Integrity holding the CPU virtualization extensions.
-
-            ### Updating an existing install (93 MB instead of 1.6 GB)
+            ### Updating an existing install (94 MB instead of 1.6 GB)
             `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application, the
-            launcher, the 2.4 MB `app\engine\emulator\lib` runtime patch and the 176 KB AEHD package —
-            no `app\engine\` image. Close PICXY, extract it over your existing `PICXY\` folder and
-            choose "Replace the files in the destination". Your devices, settings and the bundled
-            Android engine stay untouched. This build also fixes the missing emulator output capture:
-            every `FATAL` / `ERROR` line from `emulator.exe` is now written to `app.log`.
+            launcher, the `app\engine\emulator\lib` runtime patch and the AEHD package — no
+            `app\engine\` image. Close PICXY, extract it over your existing `PICXY\` folder and choose
+            "Replace the files in the destination". Your devices, settings and the bundled Android engine
+            stay untouched.
 
             ### Notes
             - Hardware virtualization (WHPX / VT-x / AMD-V) is required for usable performance.
               PICXY never disables Hyper-V, VBS, Memory Integrity or Defender.
-            - Only the Android 14 (Google APIs, x86_64) image is bundled. Android 13, 15 and 16 images
-              are downloaded from Google's repository on demand from **Diagnostics** if you pick them.
+            - Android 14 (Google APIs, x86_64) is the only Android release in PICXY; its image is
+              bundled and never downloaded.
             - Requires Windows 10 22H2 x64 or Windows 11 x64.
           files: |
             artifacts/PICXY-Android-Emulator-Setup-x64-v0.1.0.msi

@@ -16,7 +16,7 @@
 | Pages (9) | Dashboard, My Devices, Create Device, App Manager, Game Controls, Performance, Multi-Instance, Settings (13 categories), Diagnostics | ✅ |
 | Core libraries | `PICXY.Core` (models, validation, paths, JSON stores, logger, hardware detector, export/import), `PICXY.EmulatorManager` (SDK manifest client, engine installer, AVD writer, process manager), `PICXY.ADB`, `PICXY.Monitoring` | ✅ |
 | Android engine integration | Official Android Emulator discovered from Google's `repository2-3.xml`, downloaded, SHA-1 verified, extracted into `%LOCALAPPDATA%\PICXY\Emulator\engine`; AVD generated per instance; process launched with isolated env + deterministic console/ADB port | ✅ |
-| Real Android execution | `emulator.exe` child process boots real x86_64 Android 13–16 images with WHPX; ADB boot-wait; clean shutdown via `adb emu kill` | ✅ |
+| Real Android execution | `emulator.exe` child process boots the bundled x86_64 Android 14 (API 34) image with AEHD/WHPX; ADB boot-wait; clean shutdown via `adb emu kill`; post-boot guest tuning (animation scales 0.5×, ANR dialogs hidden) | ✅ |
 | APK install | File picker + drag-and-drop, sequential `adb install -r`, per-package error reporting | ✅ |
 | Instance management | Create, start, stop, restart, clone, rename, delete, configure, export/import (`.picxydevice`), batch start/stop, snapshot browsing/cleanup | ✅ |
 | Telemetry | Emulator CPU % (`GetProcessTimes`), working set, host RAM (`GlobalMemoryStatusEx`), FPS/frame time (`dumpsys SurfaceFlinger --latency`), storage size | ✅ |
@@ -67,7 +67,7 @@ from the latest prerelease.
 ## 3. Tested functionality
 
 * Instance model validation — 20 cases (name, CPU, RAM, storage, resolution, DPI, refresh, FPS, ADB port, Android version).
-* Catalog integrity — Android 13/14/15/16, x86_64, unique IDs, case-insensitive lookup.
+* Catalog integrity — a single supported release, Android 14 (API 34, Google APIs, x86_64), exposed as `AndroidCatalog.Default`; Android 13/15/16 must not resolve.
 * Settings validation — default valid, 7 out-of-range fields rejected.
 * JSON instance store — round-trip, ordering, corrupt-file quarantine, delete.
 * Settings store — round-trip, invalid values rejected.
@@ -191,11 +191,12 @@ is never touched.
   refreshes from `Attach()` too, and `CreateDevicePage` has a new `OnNavigatedTo()` hook called by
   `MainWindow.Navigate` so 'Configure' loads the queued device and a 'New device' draft survives a
   round trip.
-* **Version list could not be changed meaningfully.** `BuildInstance()` fell back to
-  `AndroidCatalog.Supported[Math.Max(0, SelectedIndex)]` → with nothing selected, new devices were
-  silently created as Android 13 (no image installed). The list now annotates each release with
-  `✓ installed` / `(download required)`, a hint line names the situation, and saving a device whose
-  version has no system image is refused with the list of installed versions.
+* **Version list could not be changed meaningfully (closed in alpha.46).** `BuildInstance()` used
+  to fall back to `AndroidCatalog.Supported[Math.Max(0, SelectedIndex)]` → with nothing selected,
+  new devices were silently created as Android 13, which had no image. alpha.45 patched around it
+  with an annotated list; alpha.46 removed the problem at the root: **Android 14 (API 34, Google
+  APIs, x86_64) is the only release in the product**. There is no picker, no per-version download
+  button, and any instance file saved with android-13/15/16 is mapped to the bundled image on Start.
 * **Every Start failed.** `EmulatorProcessManager` set `ANDROID_AVD_HOME = <engine>\avd` while
   `AvdConfigWriter` writes `<name>.ini` into `PicxyPaths.AvdRoot` (`instances\avd`), so
   `emulator.exe -avd picxy_<id>` could never resolve the AVD. The AVD home is now a constructor
@@ -258,6 +259,74 @@ Google Android Emulator + system image on first run into
 by Google and change often. Same as Android Studio: thin launcher, engine fetched on demand.
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
+
+## 4l. One Android, and emulator-class speed (alpha.46)
+
+alpha.45 boots: the window shows Android. The user's report after that was *"خیلی مشکل پرفورمنس داره
+خیلی گیر داره"* with a screenshot of the **"System UI isn't responding"** dialog, plus the
+*"Serial console enabled — Performance is impacted"* notification, and a request that every
+emulator-side menu/settings screen use PICXY's own design instead of the raw Qt chrome.
+
+### 1. Android 14 is the only Android (decision confirmed by the user)
+
+`AndroidCatalog.Supported` had four releases (13/14/15/16) and only 14 is bundled, so the picker and
+the per-version download buttons could only ever produce dead ends. The catalog now has a single
+entry plus an `AndroidCatalog.Default` accessor; consumers updated:
+
+| File | Change |
+| :--- | :--- |
+| `Models/AndroidVersion.cs` | one entry: `android-14`, API 34, `google_apis`, `x86_64`; `Default`; `Find()` still case-insensitive |
+| `Views/CreateDevicePage.xaml(.cs)` | version ComboBox replaced by a read-only pill ("Android 14 (API 34) · Google APIs · x86_64") + hint line; `BuildVersionItems`/`SelectedVersion`/`OnVersionChanged` deleted; save-time image check removed (a missing image is repaired on Start, never a form error) |
+| `Views/DiagnosticsPage.xaml.cs` | `BuildImages()` renders one row (state + *Repair from bundle*) which runs `ProvisionAsync` — no downloads, no versions |
+| `Views/DashboardPage.xaml` | "Android versions" → "Android release" |
+| `Services/FirstRunProvisioner.cs` | `DefaultImages = [AndroidCatalog.Default]` |
+| `Services/InstanceService.cs` | Start always uses `AndroidCatalog.Default`; if the bundled image is absent it runs the provisioner once before failing (so an instance file saved with android-13/15/16 still starts) |
+| `EmulatorManager/AvdConfigWriter.cs` | removed the dead `AndroidVersionId == "android-13" ? … : …` ternary |
+| `tests/…` | `Only_android_14_is_supported_and_it_is_the_bundled_image` replaces the 13→33/14→34/15→35/16→36 theory; `StorageAndAvdTests` round-trips `android-14` |
+| `engine/system-images/README.md`, workflow notes | single-release wording |
+
+Test count went 67 → 64 because a four-row `[Theory]` became one `[Fact]`.
+
+### 2. Performance — the actual causes
+
+| Cause | Evidence | Fix |
+| :--- | :--- | :--- |
+| Only 3 vCPUs on a 4-thread i3-9100F | `recommendedCores = logical <= 4 ? logical - 1 : logical / 2` | `logical <= 4 ? logical : logical - 1`, clamped 1–8 |
+| 4096 MB guest RAM on a 16 GB host | `>= 16384 → 4096` | `>= 32768 → 8192`, `>= 16384 → 6144`, `>= 8192 → 3072`, else 2048 |
+| Create Device hard-coded 3 cores / 4 GB / Auto | `CoresBox.SelectedIndex = 3`, `RamBox.SelectedIndex = 4` | form sizes itself from `DetectHardwareAsync()` while untouched; caption names the chosen values |
+| "System UI isn't responding" | guest starved + animations at 1.0× + the ANR dialog blocking the UI thread | new `PICXY.ADB.GuestTuner`: on every boot (Settings → Performance → *Tune Android on boot*, default on) `settings put global window_animation_scale 0.5`, `transition_animation_scale 0.5`, `animator_duration_scale 0.5`, `hide_error_dialogs 1` |
+| PICXY polled the guest every tick | `PollTelemetryAsync` ran `dumpsys SurfaceFlinger --latency` every 0.5–1 s and `DirectorySize()` over a 4 GB tree every tick | guest FPS sampled at most every 3 s, storage walk at most every 15 s; host metrics unchanged |
+| `config.ini` still wrote the retired `angle_indirect` | AvdConfigWriter was fixed for the CLI in alpha.45 only | config now writes `swangle` / `swiftshader` / `host` / `auto`, identical to the command line |
+| Black-screen detector could fire on a live screen | 22 KB threshold; a plain Android screen (shade/wallpaper) is close to it | threshold 8 KB (a dead surface is ~5–8 KB), still confirmed on a second sample 4 s later |
+| unknown LCD depth | `hw.lcd.depth` was never written | `hw.lcd.depth=16` |
+
+The serial-console notification itself (`init.svc.console == running`, set by the image's
+`init.rc` / `console=ttyS0`) **cannot** be turned off from the host: there is no emulator flag and
+no `settings` key for it, and removing it needs a modified system image (root/remount or a custom
+kernel). It is informational — no measurable performance impact — and is documented as such.
+`hide_error_dialogs=1` is what removes the blocking ANR modal.
+
+### 3. Emulator-side chrome → PICXY design
+
+Emulator 37.4.4 has **no** flag to hide its Qt toolbar or Extended Controls window (`strings` on
+`qemu-system-x86_64.exe` shows `Qt::Tool | Qt::FramelessWindowHint` with no toggle; `-qt-hide-window`
+hides the *display* window, `-no-qt` disables the UI entirely). So PICXY built its own surface:
+
+* `Views/DeviceControlPanel.cs` — *Device controls*, reachable from **My Devices → Controls** on a
+  running device: Back / Home / Recents / Power / Volume up / Volume down / Rotate / Screenshot,
+  implemented as `adb shell input keyevent` / `settings put system` and one framebuffer capture.
+  Built from `PicxyCardInnerStyle`, `PicxySectionHeaderStyle`, `PicxyPillStyle`,
+  `PicxySecondaryButtonStyle` and the mono/caption typography — the same tokens as the rest of the app.
+* `Views/SettingsPage.xaml.cs` — every row control (ToggleSwitch, NumberBox, TextBox, ComboBox) now
+  carries the PICXY palette / `PicxyComboBoxStyle` instead of stock WinUI greys; the duplicated
+  "ANGLE (D3D11)" option and its index→enum mis-mapping are fixed (`GpuChoiceIndex`).
+
+### Honest limits
+* Nothing in alpha.46 was verified by booting Android inside this sandbox (no RAM/KVM here): the
+  build is compiled, unit-tested (64/64) and packaged, the runtime claims rest on the code path and
+  the user's reported state after alpha.45.
+* The emulator's own toolbar still appears next to the guest window; PICXY's panels duplicate its
+  functionality rather than removing it.
 
 ## 4k. alpha.44 booted the emulator — and it was black, behind a modal warning (alpha.45)
 

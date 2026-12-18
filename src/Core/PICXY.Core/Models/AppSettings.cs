@@ -21,6 +21,9 @@ public sealed class AppSettings
     public bool EnableFpsLimiter { get; set; } = true;
     public bool EnableVsync { get; set; } = true;
     public int TelemetryPollIntervalMs { get; set; } = 1000;
+    /// <summary>When true (default), PICXY halves the Android animation scales and hides ANR dialogs on
+    /// every freshly booted device — the largest single win for perceived speed on an emulator.</summary>
+    public bool TuneGuestOnBoot { get; set; } = true;
 
     // Graphics
     public GpuMode DefaultGpuMode { get; set; } = GpuMode.Auto;

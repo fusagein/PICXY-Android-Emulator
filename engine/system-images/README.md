@@ -2,18 +2,15 @@
 
 This folder is intentionally empty in source control.
 
-PICXY downloads Android system images at runtime from Google's repository
-(`https://dl.google.com/android/repository/sys-img/...`) into
-`%LOCALAPPDATA%\PICXY\Emulator\engine\system-images\<api>\<tag>\<abi>\`.
+PICXY ships **one** Android release: **Android 14 (API 34, Google APIs, x86_64)** —
+`system-images;android-34;google_apis;x86_64` — inside the offline bundle. It is unpacked at
+runtime into
+`%LOCALAPPDATA%\PICXY\Emulator\engine\system-images\android-34\google_apis\x86_64\`.
 
-Supported packages (Android 13–16, x86_64):
+| Android | Package | Source |
+| :--- | :--- | :--- |
+| 14 (API 34) | `system-images;android-34;google_apis;x86_64` | bundled offline package (SHA-1 `e0f6c9a0691aa27bd597d0deb1bcfdc943ac8ca7`) |
 
-| Android | Package |
-| :--- | :--- |
-| 13 | `system-images;android-33;google_apis;x86_64` |
-| 14 | `system-images;android-34;google_apis;x86_64` |
-| 15 | `system-images;android-35;google_apis;x86_64` |
-| 16 | `system-images;android-36;google_apis;x86_64` |
-
-System images are **never** redistributed by PICXY — they are licensed by Google and
-downloaded by the user through **Diagnostics → Android system images**.
+Android 13, 15 and 16 are **not** supported by PICXY and are not downloaded. If the local image is
+missing or damaged, **Diagnostics → Android system images → Repair from bundle** re-expands it from
+the offline package; there is no network download path and no version picker.

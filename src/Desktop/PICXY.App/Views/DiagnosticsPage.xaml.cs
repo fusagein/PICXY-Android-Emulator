@@ -53,30 +53,42 @@ public sealed partial class DiagnosticsPage : UserControl
     {
         ImagesPanel.Children.Clear();
         if (_services is null) return;
-        foreach (var version in AndroidCatalog.Supported)
+
+        // PICXY has one Android release: the bundled Android 14 image. There is no version picker and
+        // no per-release download any more — the row only reports the state and, when the image is
+        // missing, triggers the offline bundle repair.
+        var version = AndroidCatalog.Default;
+        var installed = _services.Engine.IsSystemImageInstalled(version.SystemImagePackage);
+
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var stack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(new TextBlock
         {
-            var installed = _services.Engine.IsSystemImageInstalled(version.SystemImagePackage);
-            var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Text = $"{version.DisplayName} · API {version.ApiLevel} · {version.Abi}",
+            Style = (Style)Application.Current.Resources["PicxyBodyText"],
+            Foreground = (Brush)Application.Current.Resources["PicxyWhitePrimaryBrush"]
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = installed ? "Bundled image installed — ready to boot offline." : "Bundled image not expanded yet — repair to unpack it.",
+            Style = (Style)Application.Current.Resources["PicxyCaptionText"]
+        });
+        row.Children.Add(stack);
 
-            var stack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            stack.Children.Add(new TextBlock { Text = version.DisplayName, Style = (Style)Application.Current.Resources["PicxyBodyText"], Foreground = (Brush)Application.Current.Resources["PicxyWhitePrimaryBrush"] });
-            stack.Children.Add(new TextBlock { Text = version.SystemImagePackage, Style = (Style)Application.Current.Resources["PicxyCaptionText"] });
-            row.Children.Add(stack);
-
-            var button = new Button
-            {
-                Content = installed ? "Installed" : "Install (~1.6 GB)",
-                Style = (Style)Application.Current.Resources[installed ? "PicxyGhostButtonStyle" : "PicxySecondaryButtonStyle"],
-                IsEnabled = !installed && !_busy,
-                Tag = version
-            };
-            button.Click += async (_, _) => await InstallImageAsync(version);
-            Grid.SetColumn(button, 1);
-            row.Children.Add(button);
-            ImagesPanel.Children.Add(row);
-        }
+        var button = new Button
+        {
+            Content = installed ? "Installed" : "Repair from bundle",
+            Style = (Style)Application.Current.Resources[installed ? "PicxyGhostButtonStyle" : "PicxySecondaryButtonStyle"],
+            IsEnabled = !installed && !_busy,
+            Tag = version
+        };
+        button.Click += async (_, _) => await InstallImageAsync(version);
+        Grid.SetColumn(button, 1);
+        row.Children.Add(button);
+        ImagesPanel.Children.Add(row);
     }
 
     private void ShowProgress(string stage, double percent)
@@ -91,18 +103,20 @@ public sealed partial class DiagnosticsPage : UserControl
         if (_services is null || _busy) return;
         _busy = true;
         BuildImages();
-        ShowProgress($"Resolving {version.DisplayName}…", 0);
+        ShowProgress($"Preparing {version.DisplayName}…", 0);
         try
         {
-            var progress = new Progress<DownloadProgress>(p => ShowProgress($"{version.DisplayName}: {p.Display}", p.Percent));
-            var ok = await _services.Engine.InstallSystemImageAsync(version.SystemImagePackage, progress);
-            ShowProgress(ok ? $"{version.DisplayName} installed." : $"{version.DisplayName} installation failed — see log.", ok ? 100 : 0);
-            _services.Logger.Info("Diagnostics", $"System image install {version.SystemImagePackage}: {(ok ? "success" : "failed")}");
+            // The image ships inside the offline bundle: "installing" means unpacking the local
+            // 4 GB image, never a download.
+            var progress = new Progress<(string Message, double Percent)>(p => ShowProgress(p.Message, p.Percent));
+            var ok = await _services.Provisioner.ProvisionAsync(progress).ConfigureAwait(false);
+            ShowProgress(ok ? $"{version.DisplayName} ready." : "Engine repair failed — see log.", ok ? 100 : 0);
+            _services.Logger.Info("Diagnostics", $"Engine repair: {(ok ? "success" : "failed")}");
         }
         catch (Exception ex)
         {
-            _services.Logger.Error("Diagnostics", "System image install failed", ex);
-            ShowProgress("Installation failed: " + ex.Message, 0);
+            _services.Logger.Error("Diagnostics", "Engine repair failed", ex);
+            ShowProgress("Repair failed: " + ex.Message, 0);
         }
         finally
         {

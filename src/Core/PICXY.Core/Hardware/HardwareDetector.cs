@@ -451,15 +451,20 @@ public sealed class HardwareDetector : IHardwareAdvisor
         ArgumentNullException.ThrowIfNull(hardware);
 
         var logical = Math.Max(1, hardware.Cpu.LogicalCores);
-        // Never reserve all host cores — the desktop app and Windows need headroom.
-        var recommendedCores = Math.Clamp(logical <= 4 ? logical - 1 : logical / 2, 1, 8);
+        // Guest throughput scales with vCPUs; the emulator is a normal Windows process, so the host
+        // scheduler (and AEHD/WHPX) balances it against PICXY and the desktop. Leaving a whole core
+        // idle on a 4-thread CPU throttled the guest by 25 %, so on small CPUs all threads are used
+        // and on larger ones up to 8 vCPUs (the emulator's practical maximum for one AVD).
+        var recommendedCores = Math.Clamp(logical <= 4 ? logical : logical - 1, 1, 8);
         var hostMb = hardware.TotalRamMegabytes;
+        // Android 14 + Google Play services needs ~3 GB to stay fluid; give the guest the largest
+        // slice that still leaves Windows comfortable (about 40 % of the host, capped at 6 GB).
         var recommendedRam = hostMb switch
         {
-            >= 32768 => 6144,
-            >= 16384 => 4096,
-            >= 8192 => 2048,
-            _ => 1536
+            >= 32768 => 8192,
+            >= 16384 => 6144,
+            >= 8192 => 3072,
+            _ => 2048
         };
 
         instance.CpuCores = recommendedCores;

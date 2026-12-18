@@ -90,7 +90,7 @@
                 <!-- Installed Android versions -->
                 <Border Grid.Column="1" Style="{StaticResource PicxyCardStyle}">
                     <StackPanel Spacing="12">
-                        <TextBlock Text="Android versions" Style="{StaticResource PicxySectionHeaderStyle}" />
+                        <TextBlock Text="Android release" Style="{StaticResource PicxySectionHeaderStyle}" />
                         <StackPanel x:Name="VersionsPanel" Spacing="8" />
                     </StackPanel>
                 </Border>

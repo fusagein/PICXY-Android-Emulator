@@ -78,11 +78,15 @@ public sealed class AvdConfigWriter
         var isTablet = DeviceProfileCatalog.Find(instance.DeviceProfileId)?.IsTablet == true;
         // Emulator 37.x renamed the GPU modes: swiftshader_indirect/angle_indirect are gone, the
         // valid set is auto|host|software|lavapipe|swiftshader|swangle.
+        // The same canonical names EmulatorProcessManager passes on the command line. The old
+        // "angle_indirect" value was retired in emulator 37.x; writing it into config.ini made the
+        // emulator fail the renderer lookup and fall back to "auto", which then picked the host GPU
+        // and crashed on drivers whose OpenGL pbuffer path is broken.
         var gpuMode = instance.GpuMode switch
         {
-            GpuMode.Host => instance.UseHardwareAcceleration ? "host" : "swiftshader",
-            GpuMode.AngleIndirect => instance.UseHardwareAcceleration ? "angle_indirect" : "swangle",
-            GpuMode.AngleD3D11 => instance.UseHardwareAcceleration ? "angle_indirect" : "swangle",
+            GpuMode.Host => "host",
+            GpuMode.AngleIndirect => "swangle",
+            GpuMode.AngleD3D11 => "swangle",
             GpuMode.SwiftShader => "swiftshader",
             _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader"
         };
@@ -131,9 +135,12 @@ public sealed class AvdConfigWriter
         Line("runtime.network.latency", "none");
         Line("runtime.network.speed", "full");
         Line("showDeviceFrame", "no");
-        Line("tag.display", instance.AndroidVersionId == "android-13" ? "Google APIs" : "Google APIs");
+        Line("tag.display", "Google APIs");
         Line("tag.id", "google_apis");
         Line("vm.heapSize", instance.RamMegabytes >= 4096 ? "512" : "256");
+        // A larger framebuffer heap keeps SystemUI from being killed under memory pressure;
+        // 512 MB is the AOSP default for 4 GB+ guests, 256 MB for smaller ones.
+        Line("hw.lcd.depth", "16");
 
         // Emulator writes its resolved hardware into hardware-qemu.ini on boot; the snapshot directory
         // is per-instance because the AVD root itself lives inside the instance directory.

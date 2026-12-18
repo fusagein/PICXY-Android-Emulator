@@ -34,7 +34,7 @@ public class InstanceStoreTests
         var instance = new Instance
         {
             Name = "Roundtrip",
-            AndroidVersionId = "android-15",
+            AndroidVersionId = "android-14",
             CpuCores = 6,
             RamMegabytes = 6144,
             Width = 1920,
@@ -50,7 +50,7 @@ public class InstanceStoreTests
         var loaded = await store.FindAsync(instance.Id);
         Assert.NotNull(loaded);
         Assert.Equal(instance.Name, loaded!.Name);
-        Assert.Equal("android-15", loaded.AndroidVersionId);
+        Assert.Equal("android-14", loaded.AndroidVersionId);
         Assert.Equal(6, loaded.CpuCores);
         Assert.Equal(GpuMode.AngleIndirect, loaded.GpuMode);
         Assert.Equal(5557, loaded.AdbPort);

@@ -44,9 +44,6 @@ public sealed partial class CreateDevicePage : UserControl
         _initialising = true;
         try
         {
-            VersionBox.ItemsSource = BuildVersionItems();
-            VersionBox.SelectedIndex = DefaultVersionIndex();
-
             ProfileBox.ItemsSource = DeviceProfileCatalog.Profiles.Select(p => p.Name).ToList();
             ProfileBox.SelectedIndex = 0;
 
@@ -74,9 +71,51 @@ public sealed partial class CreateDevicePage : UserControl
             FormTitle.Text = "New device";
             SaveButton.Content = "Create device";
             _initialised = true;
+
+            // Size the device from the host instead of hard-coded numbers: 4 cores / 4 GB on a
+            // 4-thread, 16 GB machine left the guest starved and showed up as "System UI isn't
+            // responding". The recommendation (all threads, ~6 GB, GPU mode that matches the card)
+            // is applied once the hardware probe returns, and only while the user has not touched
+            // the form.
+            _ = ApplyHardwareRecommendationsAsync();
         }
         finally { _initialising = false; }
     }
+
+    /// <summary>True when the form still holds the untouched default choices (3 cores / 4096 MB /
+    /// 8192 MB / Auto). Only then may the hardware recommendation overwrite them.</summary>
+    private bool IsPristineDefaults() =>
+        CoresBox.SelectedIndex == 3 && RamBox.SelectedIndex == 4 && StorageBox.SelectedIndex == 1 && GpuBox.SelectedIndex == 0;
+
+    private async Task ApplyHardwareRecommendationsAsync()
+    {
+        if (_services is null) return;
+        try
+        {
+            var hardware = await _services.DetectHardwareAsync();
+            if (!IsPristineDefaults()) return;
+            var draft = _services.Hardware.ApplyRecommendations(new Instance(), hardware);
+            SelectString(CoresBox, draft.CpuCores.ToString(CultureInfo.InvariantCulture));
+            SelectString(RamBox, draft.RamMegabytes.ToString(CultureInfo.InvariantCulture));
+            SelectString(StorageBox, draft.InternalStorageMegabytes.ToString(CultureInfo.InvariantCulture));
+            AccelerationSwitch.IsOn = draft.UseHardwareAcceleration;
+            GpuBox.SelectedIndex = draft.GpuMode switch
+            {
+                GpuMode.Host => 1,
+                GpuMode.AngleIndirect or GpuMode.AngleD3D11 => 2,
+                GpuMode.SwiftShader => 3,
+                _ => 0
+            };
+            RecommendationNote.Text = $"Sized for this PC: {draft.CpuCores} cores · {draft.RamMegabytes} MB RAM · " +
+                                      $"{hardware.PrimaryGpu?.Name ?? "no dedicated GPU"}.";
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Debug("CreateDevice", $"Hardware sizing skipped: {ex.Message}");
+        }
+    }
+
+
 
     /// <summary>Applies a device queued by the 'Configure' button on My Devices (may arrive before or after Loaded).</summary>
     private void ApplyPendingEditing()
@@ -102,25 +141,6 @@ public sealed partial class CreateDevicePage : UserControl
         // a trip to another section and back.
     }
 
-    /// <summary>Version captions include whether the system image is already on disk, so nobody picks a
-    /// release that would need a 1.6 GB download by accident.</summary>
-    private List<string> BuildVersionItems()
-    {
-        var items = new List<string>();
-        foreach (var version in AndroidCatalog.Supported)
-        {
-            var installed = _services!.Engine.IsSystemImageInstalled(version.SystemImagePackage);
-            items.Add(installed ? $"{version.DisplayName}  ✓ installed" : $"{version.DisplayName}  (download required)");
-        }
-        return items;
-    }
-
-    private static int DefaultVersionIndex()
-    {
-        var index = AndroidCatalog.Supported.ToList().FindIndex(v => v.Id == "android-14");
-        return index >= 0 ? index : 0;
-    }
-
     private void LoadInstance(Instance instance)
     {
         _editing = instance;
@@ -129,8 +149,6 @@ public sealed partial class CreateDevicePage : UserControl
         CancelButton.Content = "Cancel edit";
 
         NameBox.Text = instance.Name;
-        var versionIndex = AndroidCatalog.Supported.ToList().FindIndex(v => v.Id == instance.AndroidVersionId);
-        if (versionIndex >= 0) VersionBox.SelectedIndex = versionIndex;
         var profileIndex = DeviceProfileCatalog.Profiles.ToList().FindIndex(p => p.Id == instance.DeviceProfileId);
         if (profileIndex >= 0) ProfileBox.SelectedIndex = profileIndex;
 
@@ -182,28 +200,17 @@ public sealed partial class CreateDevicePage : UserControl
         catch { /* the hint is cosmetic */ }
     }
 
-    private void OnVersionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initialising) return;
-        UpdateVersionHint();
-    }
-
     private void UpdateVersionHint()
     {
-        var selected = SelectedVersion();
-        if (selected is null) return;
+        var selected = AndroidCatalog.Default;
         RamLabel.Text = $"RAM (MB) — {selected.DisplayName}";
+        if (VersionLabel is not null)
+            VersionLabel.Text = $"{selected.DisplayName} · API {selected.ApiLevel} · {selected.Abi}";
         if (VersionHint is null) return;
         var installed = _services?.Engine.IsSystemImageInstalled(selected.SystemImagePackage) ?? false;
         VersionHint.Text = installed
-            ? $"{selected.DisplayName} system image is installed locally — ready to boot offline."
-            : $"{selected.DisplayName} system image is not installed. Use Android 14 (bundled with PICXY) or install this image from Diagnostics (~1.6 GB).";
-    }
-
-    private AndroidVersion? SelectedVersion()
-    {
-        var index = VersionBox.SelectedIndex;
-        return index >= 0 && index < AndroidCatalog.Supported.Count ? AndroidCatalog.Supported[index] : null;
+            ? "Bundled with PICXY and ready to boot offline — nothing to download."
+            : "The bundled image is being unpacked on first start.";
     }
 
     private void OnProfileChanged(object sender, SelectionChangedEventArgs e)
@@ -223,7 +230,7 @@ public sealed partial class CreateDevicePage : UserControl
 
     private Instance BuildInstance()
     {
-        var version = SelectedVersion() ?? AndroidCatalog.Supported[DefaultVersionIndex()];
+        var version = AndroidCatalog.Default;
         var profile = DeviceProfileCatalog.Profiles[Math.Clamp(ProfileBox.SelectedIndex, 0, DeviceProfileCatalog.Profiles.Count - 1)];
 
         var (width, height) = ParseResolution(ResolutionBox.Text, profile.Width, profile.Height);
@@ -278,23 +285,10 @@ public sealed partial class CreateDevicePage : UserControl
         try
         {
             var candidate = BuildInstance();
+            // There is a single Android release (the bundled Android 14 image), so the only thing
+            // that can be wrong is the configuration itself. A missing image is repaired when Start
+            // is pressed, never here.
             var errors = candidate.Validate().ToList();
-            if (errors.Count == 0)
-            {
-                // Refuse to save a device that could never boot: its Android version must have a
-                // system image on this PC. Name the releases that are actually installed.
-                var version = AndroidCatalog.Find(candidate.AndroidVersionId);
-                if (version is not null && !_services.Engine.IsSystemImageInstalled(version.SystemImagePackage))
-                {
-                    var installed = AndroidCatalog.Supported
-                        .Where(v => _services.Engine.IsSystemImageInstalled(v.SystemImagePackage))
-                        .Select(v => v.DisplayName)
-                        .ToList();
-                    errors.Add(installed.Count == 0
-                        ? $"No Android system image is installed yet. Open Diagnostics and install one, or use the bundled Android 14 image."
-                        : $"{version.DisplayName} is not installed on this PC. Pick one of the installed versions instead: {string.Join(", ", installed)}.");
-                }
-            }
             ShowValidation(errors);
             if (errors.Count > 0) return;
 
@@ -355,7 +349,6 @@ public sealed partial class CreateDevicePage : UserControl
         _initialising = true;
         try
         {
-            VersionBox.SelectedIndex = DefaultVersionIndex();
             ProfileBox.SelectedIndex = 0;
             CoresBox.SelectedIndex = 3;
             RamBox.SelectedIndex = 4;

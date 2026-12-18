@@ -1,3 +1,4 @@
+using PICXY.ADB;
 using PICXY.Core.Abstractions;
 using PICXY.Core.Models;
 using PICXY.EmulatorManager;
@@ -171,33 +172,26 @@ public sealed class InstanceService
         if (!_services.Engine.IsEmulatorInstalled)
             throw new InvalidOperationException("The Android Emulator engine is not installed yet. Open Diagnostics and click 'Install Emulator Engine'.");
 
-        var version = AndroidCatalog.Find(instance.AndroidVersionId)
-            ?? throw new InvalidOperationException($"Unknown Android version '{instance.AndroidVersionId}'.");
+        // There is exactly one Android release in PICXY: Android 14 (API 34, Google APIs, x86_64).
+        // Every device uses it, whatever an older build may have saved in the instance file.
+        var version = AndroidCatalog.Default;
 
-        if (!_services.Engine.IsSystemImageInstalled(version.SystemImagePackage))
+        var imageInstalled = _services.Engine.IsSystemImageInstalled(version.SystemImagePackage);
+        if (!imageInstalled)
         {
-            var available = AndroidCatalog.Supported
-                .Where(v => _services.Engine.IsSystemImageInstalled(v.SystemImagePackage))
-                .ToList();
+            // Last resort when the offline bundle has not been unpacked yet: run the provisioner once,
+            // which inflates the bundled 4 GB image. Only then fail, with a real instruction.
+            BootProgress?.Invoke($"Preparing the bundled {version.DisplayName} system image…");
+            var progress = new Progress<(string Message, double Percent)>(p => BootProgress?.Invoke(p.Message));
+            var ready = await _services.Provisioner.ProvisionAsync(progress).ConfigureAwait(false);
+            imageInstalled = ready && _services.Engine.IsSystemImageInstalled(version.SystemImagePackage);
+        }
 
-            if (available.Count == 0)
-            {
-                throw new InvalidOperationException(
-                    $"'{instance.Name}' cannot start: no Android system image is installed on this PC yet. " +
-                    "Open Diagnostics and install one — the bundled engine normally provides Android 14.");
-            }
-
-            // Never dead-end on a version mismatch: the bundled engine ships Android 14, so a device
-            // saved with another release (older builds defaulted to Android 13) is moved to an image
-            // that actually exists here and starts. The switch is logged and shown in the device card.
-            var replacement = available.FirstOrDefault(v => v.Id == "android-14") ?? available[0];
-            _services.Logger.Info("Instances",
-                $"'{instance.Name}' was configured for {version.DisplayName}, whose image is not installed; switching it to {replacement.DisplayName} (installed) so it can start.");
-            BootProgress?.Invoke($"'{instance.Name}': {version.DisplayName} image is not installed — using {replacement.DisplayName} (bundled).");
-            instance.AndroidVersionId = replacement.Id;
-            version = replacement;
-            await _services.Store.SaveAsync(instance).ConfigureAwait(false);
-            InstanceStateChanged?.Invoke(instance);
+        if (!imageInstalled)
+        {
+            throw new InvalidOperationException(
+                $"'{instance.Name}' cannot start: the bundled {version.DisplayName} system image is not on disk yet. " +
+                "Open Diagnostics and run the engine repair, then press Start again.");
         }
 
         var errors = instance.Validate();
@@ -436,6 +430,28 @@ public sealed class InstanceService
                 // A screencap goes straight through the guest framebuffer, so it tells the host
                 // renderer apart from the guest: if the PNG is essentially one colour the window is
                 // not showing Android, and the next start is moved to the software renderer.
+                // Post-boot tuning: halve the Android animation scales and silence the ANR dialog
+                // so the freshly booted device responds instead of sinking its first seconds into
+                // transitions and a modal "System UI isn't responding" box. Best-effort and off the
+                // UI thread; a device that rejects a setting is still perfectly usable.
+                if (_services.Settings.TuneGuestOnBoot)
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var tuner = new GuestTuner(_services.Adb, (level, message) =>
+                        {
+                            if (level == "Info") _services.Logger.Info("GuestTuner", message);
+                            else _services.Logger.Debug("GuestTuner", message);
+                        });
+                        await tuner.ApplyAsync(serial).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _services.Logger.Debug("GuestTuner", $"'{instance.Name}' tuning failed: {ex.Message}");
+                    }
+                });
+
                 _ = Task.Run(() => CheckPictureAsync(instance, serial));
             }
         }
@@ -460,11 +476,12 @@ public sealed class InstanceService
             var first = await _services.Adb.CaptureScreenshotAsync(serial).ConfigureAwait(false);
             if (first is null || first.Length < 1000) return;
 
-            // Cheap uniformity test on the compressed PNG payload: a flat-colour frame (the black
-            // rectangle users see when the host GL/Vulkan surface never receives the guest frames)
-            // compresses to a tiny file, whereas a real Android frame (status bar, nav bar, wallpaper,
-            // glyphs) is far larger. 1080x2400 real content is hundreds of KB, a flat frame a few KB.
-            var flat = first.Length < 22_000;
+            // Uniformity test on the compressed PNG payload: a flat-colour frame (the black rectangle
+            // users see when the host GL/Vulkan surface never receives the guest frames) compresses to
+            // almost nothing - a 1080x2400 pure-colour PNG is ~5-8 KB. A real Android frame, even a
+            // sparse notification shade, is tens to hundreds of KB. 8 KB therefore separates a truly
+            // dead surface from a live but simple screen, and a healthy device is never restarted.
+            var flat = first.Length < 8_000;
             if (flat)
             {
                 // One flat frame can be a transient (screen-off, a transition). Sample again 4 s later
@@ -472,7 +489,7 @@ public sealed class InstanceService
                 await Task.Delay(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 if (!_services.Emulators.IsRunning(instance.Id)) return;
                 var second = await _services.Adb.CaptureScreenshotAsync(serial).ConfigureAwait(false);
-                flat = second is not null && second.Length < 22_000;
+                flat = second is not null && second.Length < 8_000;
                 _services.Logger.Info("Instances", $"'{instance.Name}' picture check: screencap {first.Length} B then {second?.Length ?? 0} B ({(flat ? "flat/black frame twice" : "real content on the second sample")}).");
             }
             else
@@ -664,6 +681,9 @@ public sealed class InstanceService
         return name;
     }
 
+    private readonly Dictionary<Guid, DateTimeOffset> _lastGuestSample = new();
+    private readonly Dictionary<Guid, (DateTimeOffset When, long Bytes)> _lastStorageScan = new();
+
     private async Task PollTelemetryAsync()
     {
         if (_telemetryBusy) return;
@@ -687,8 +707,15 @@ public sealed class InstanceService
                 double? frameMs = previous.FrameTimeMs;
                 long storage = previous.StorageBytes;
 
-                if (instance.Status == InstanceStatus.Running)
+                // Guest FPS is read with "adb shell dumpsys SurfaceFlinger --latency", which runs a
+                // shell command inside the guest. Doing that every poll tick (0.5 s) competed with
+                // the emulator for CPU and made the Android UI stutter, so it is sampled at most once
+                // every 3 s; the host-side CPU/RAM numbers are still refreshed on every tick.
+                var now = DateTimeOffset.UtcNow;
+                if (instance.Status == InstanceStatus.Running &&
+                    (!_lastGuestSample.TryGetValue(instance.Id, out var lastGuest) || now - lastGuest >= TimeSpan.FromSeconds(3)))
                 {
+                    _lastGuestSample[instance.Id] = now;
                     try
                     {
                         var (guestFps, guestFrame) = await _services.Monitor.SampleGuestFpsAsync(SerialFor(instance)).ConfigureAwait(false);
@@ -696,7 +723,15 @@ public sealed class InstanceService
                     }
                     catch { /* device may be mid-transition */ }
                 }
-                storage = _services.Monitor.DirectorySize(_services.Paths.InstanceDirectory(instance.Id));
+
+                // Walking the instance directory (a 4 GB userdata image plus snapshots) is IO the
+                // guest also needs; rescan at most once every 15 s.
+                if (!_lastStorageScan.TryGetValue(instance.Id, out var lastScan) || now - lastScan.When >= TimeSpan.FromSeconds(15))
+                {
+                    storage = _services.Monitor.DirectorySize(_services.Paths.InstanceDirectory(instance.Id));
+                    _lastStorageScan[instance.Id] = (now, storage);
+                }
+                else storage = lastScan.Bytes;
 
                 var telemetry = new InstanceTelemetry(
                     instance.Id,

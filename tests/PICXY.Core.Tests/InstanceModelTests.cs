@@ -152,14 +152,20 @@ public class CatalogTests
         Assert.Equal(AndroidCatalog.Supported.Count, AndroidCatalog.Supported.Select(v => v.Id).Distinct().Count());
     }
 
-    [Theory]
-    [InlineData(13, 33)]
-    [InlineData(14, 34)]
-    [InlineData(15, 35)]
-    [InlineData(16, 36)]
-    public void Supported_android_releases_cover_api_33_to_36(int _, int apiLevel)
+    [Fact]
+    public void Only_android_14_is_supported_and_it_is_the_bundled_image()
     {
-        Assert.Contains(AndroidCatalog.Supported, v => v.ApiLevel == apiLevel);
+        // Single-version product: Android 14 (API 34, Google APIs, x86_64) is the one release, and
+        // the package name must be the bundled google_apis image.
+        var version = Assert.Single(AndroidCatalog.Supported);
+        Assert.Equal("android-14", version.Id);
+        Assert.Equal(34, version.ApiLevel);
+        Assert.Equal("x86_64", version.Abi);
+        Assert.Equal("system-images;android-34;google_apis;x86_64", version.SystemImagePackage);
+        Assert.Same(version, AndroidCatalog.Default);
+        Assert.Null(AndroidCatalog.Find("android-13"));
+        Assert.Null(AndroidCatalog.Find("android-15"));
+        Assert.Null(AndroidCatalog.Find("android-16"));
     }
 
     [Fact]

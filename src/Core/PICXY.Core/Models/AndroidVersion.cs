@@ -1,6 +1,6 @@
 namespace PICXY.Core.Models;
 
-/// <summary>An Android release that PICXY can host. System images are modular and downloaded on demand.</summary>
+/// <summary>An Android release that PICXY can host.</summary>
 public sealed record AndroidVersion
 {
     public required string Id { get; init; }
@@ -15,56 +15,39 @@ public sealed record AndroidVersion
     public string? ReleaseNotes { get; init; }
 }
 
-/// <summary>Static catalogue of Android releases supported by the emulator engine.</summary>
+/// <summary>
+/// The Android release PICXY is built around. There is exactly one: Android 14 (API 34,
+/// Google APIs, x86_64), because it is the image that ships inside the offline bundle and it hits
+/// the best balance between guest performance and app compatibility on a desktop CPU.
+///
+/// A single-version product means:
+///  * no "system image is not installed" dead ends in Start,
+///  * no 1.6 GB sys-img downloads from Diagnostics,
+///  * no version picker in Create Device (the release is fixed and shown read-only),
+///  * every device created by an older build (Android 13/15/16) is migrated to Android 14.
+/// </summary>
 public static class AndroidCatalog
 {
+    public const string DefaultId = "android-14";
+
     public static IReadOnlyList<AndroidVersion> Supported { get; } =
     [
         new AndroidVersion
         {
-            Id = "android-13",
-            DisplayName = "Android 13 (Tiramisu)",
-            ApiLevel = 33,
-            Abi = "x86_64",
-            SystemImagePackage = "system-images;android-33;google_apis;x86_64",
-            SupportsGoogleApis = true,
-            SupportsPlayStore = false,
-            ReleaseNotes = "Stable baseline. Lowest RAM footprint of the supported releases."
-        },
-        new AndroidVersion
-        {
-            Id = "android-14",
+            Id = DefaultId,
             DisplayName = "Android 14 (UpsideDownCake)",
             ApiLevel = 34,
             Abi = "x86_64",
             SystemImagePackage = "system-images;android-34;google_apis;x86_64",
+            CodeName = "UpsideDownCake",
             SupportsGoogleApis = true,
             SupportsPlayStore = false,
-            ReleaseNotes = "Recommended default for application compatibility."
-        },
-        new AndroidVersion
-        {
-            Id = "android-15",
-            DisplayName = "Android 15 (VanillaIceCream)",
-            ApiLevel = 35,
-            Abi = "x86_64",
-            SystemImagePackage = "system-images;android-35;google_apis;x86_64",
-            SupportsGoogleApis = true,
-            SupportsPlayStore = false,
-            ReleaseNotes = "64-bit only. Requires a Vulkan-capable host GPU for best rendering."
-        },
-        new AndroidVersion
-        {
-            Id = "android-16",
-            DisplayName = "Android 16 (Baklava)",
-            ApiLevel = 36,
-            Abi = "x86_64",
-            SystemImagePackage = "system-images;android-36;google_apis;x86_64",
-            SupportsGoogleApis = true,
-            SupportsPlayStore = false,
-            ReleaseNotes = "Newest supported release. 16 KB page-size system image."
+            ReleaseNotes = "Bundled with PICXY. Balanced guest performance and app compatibility."
         }
     ];
+
+    /// <summary>The one Android release PICXY ships.</summary>
+    public static AndroidVersion Default => Supported[0];
 
     public static AndroidVersion? Find(string id) =>
         Supported.FirstOrDefault(v => string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase));

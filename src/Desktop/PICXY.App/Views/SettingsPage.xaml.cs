@@ -85,11 +85,21 @@ public sealed partial class SettingsPage : UserControl
                 AddToggle("VSync", "Synchronise rendering with the display refresh.", s.EnableVsync, v => s.EnableVsync = v);
                 AddNumber("Default FPS limit", "15–240. Applied to newly created devices.", s.DefaultFpsLimit, 15, 240, 15, v => s.DefaultFpsLimit = (int)v);
                 AddNumber("Telemetry poll interval (ms)", "How often CPU/RAM/FPS are sampled. 250–10000.", s.TelemetryPollIntervalMs, 250, 10000, 250, v => s.TelemetryPollIntervalMs = (int)v);
+                AddToggle("Tune Android on boot (recommended)", "Halves the three animation scales and hides the \"System UI isn't responding\" dialog on every fresh boot. The single biggest speed win on an emulator.", s.TuneGuestOnBoot, v => s.TuneGuestOnBoot = v);
                 break;
 
             case "Graphics":
-                AddChoice("Default GPU renderer", "Hardware GPU, ANGLE over Direct3D 11, or SwiftShader software rendering.",
-                    ["Auto", "Host GPU", "ANGLE (D3D11)", "ANGLE (D3D11)", "SwiftShader"], (int)s.DefaultGpuMode, i => s.DefaultGpuMode = (GpuMode)i);
+                // The old option list repeated "ANGLE (D3D11)" and mapped the index straight onto the
+                // GpuMode enum, so picking "Host GPU" or "SwiftShader" saved the wrong renderer.
+                AddChoice("Default GPU renderer", "Hardware GPU, ANGLE over Direct3D 11 (swangle), or SwiftShader software rendering.",
+                    ["Auto", "Host GPU", "ANGLE over Direct3D 11", "SwiftShader"], GpuChoiceIndex(s.DefaultGpuMode),
+                    i => s.DefaultGpuMode = i switch
+                    {
+                        1 => GpuMode.Host,
+                        2 => GpuMode.AngleD3D11,
+                        3 => GpuMode.SwiftShader,
+                        _ => GpuMode.Auto
+                    });
                 AddNumber("Resolution scale (%)", "Internal render scale of the guest display. 25–200.", s.ResolutionScalePercent, 25, 200, 5, v => s.ResolutionScalePercent = (int)v);
                 break;
 
@@ -152,6 +162,14 @@ public sealed partial class SettingsPage : UserControl
         }
     }
 
+    private static int GpuChoiceIndex(GpuMode mode) => mode switch
+    {
+        GpuMode.Host => 1,
+        GpuMode.AngleD3D11 or GpuMode.AngleIndirect => 2,
+        GpuMode.SwiftShader => 3,
+        _ => 0
+    };
+
     // ── Row builders ─────────────────────────────────────────────────────────────
     private Grid Row(string title, string description, FrameworkElement control)
     {
@@ -173,28 +191,59 @@ public sealed partial class SettingsPage : UserControl
 
     private void AddToggle(string title, string description, bool value, Action<bool> setter)
     {
-        var toggle = new ToggleSwitch { IsOn = value, OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        var toggle = new ToggleSwitch { IsOn = value, OnContent = "On", OffContent = "Off", MinWidth = 0, Foreground = (Brush)Application.Current.Resources["PicxyWhitePrimaryBrush"] };
         toggle.Toggled += (_, _) => setter(toggle.IsOn);
         SettingsPanel.Children.Add(Row(title, description, toggle));
     }
 
     private void AddNumber(string title, string description, double value, double min, double max, double step, Action<double> setter)
     {
-        var box = new NumberBox { Value = value, Minimum = min, Maximum = max, SmallChange = step, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact, Width = 140 };
+        var box = new NumberBox
+        {
+            Value = value,
+            Minimum = min,
+            Maximum = max,
+            SmallChange = step,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Width = 140,
+            // PICXY palette instead of the default WinUI greys so the row matches the rest of the page.
+            Background = (Brush)Application.Current.Resources["PicxyInnerBrush"],
+            Foreground = (Brush)Application.Current.Resources["PicxyWhitePrimaryBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["PicxyHairlineBrush"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6)
+        };
         box.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) setter(e.NewValue); };
         SettingsPanel.Children.Add(Row(title, description, box));
     }
 
     private void AddText(string title, string description, string value, Action<string> setter)
     {
-        var box = new TextBox { Text = value, Width = 260 };
+        var box = new TextBox
+        {
+            Text = value,
+            Width = 260,
+            Background = (Brush)Application.Current.Resources["PicxyInnerBrush"],
+            Foreground = (Brush)Application.Current.Resources["PicxyWhitePrimaryBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["PicxyHairlineBrush"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6)
+        };
         box.TextChanged += (_, _) => setter(box.Text);
         SettingsPanel.Children.Add(Row(title, description, box));
     }
 
     private void AddChoice(string title, string description, string[] options, int selected, Action<int> setter)
     {
-        var combo = new ComboBox { ItemsSource = options, SelectedIndex = Math.Clamp(selected, 0, options.Length - 1), Width = 200 };
+        var combo = new ComboBox
+        {
+            ItemsSource = options,
+            SelectedIndex = Math.Clamp(selected, 0, options.Length - 1),
+            Width = 200
+        };
+        // Use the same combo style as Create Device so no category falls back to the stock WinUI look.
+        if (Application.Current.Resources.TryGetValue("PicxyComboBoxStyle", out var comboStyle) && comboStyle is Style cs)
+            combo.Style = cs;
         combo.SelectionChanged += (_, _) => { if (combo.SelectedIndex >= 0) setter(combo.SelectedIndex); };
         SettingsPanel.Children.Add(Row(title, description, combo));
     }

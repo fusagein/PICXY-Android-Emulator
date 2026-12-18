@@ -115,6 +115,7 @@ public sealed partial class DevicesPage : UserControl
         buttons.Add(ActionButton("Rename", "PicxySecondaryButtonStyle", async () => await RenameAsync(instance), true));
         buttons.Add(ActionButton("Export", "PicxySecondaryButtonStyle", async () => await ExportAsync(instance), true));
         buttons.Add(ActionButton("Apps", "PicxyGhostButtonStyle", () => { DevicePreselection.Selected = instance; _navigate?.Invoke("apps"); return Task.CompletedTask; }, true));
+        buttons.Add(ActionButton("Controls", "PicxyGhostButtonStyle", async () => await ShowControlsAsync(instance), instance.Status == InstanceStatus.Running && instance.ProcessId is not null));
         buttons.Add(ActionButton("Console", "PicxyGhostButtonStyle", async () => await ShowConsoleAsync(instance), instance.ProcessId is not null));
         buttons.Add(ActionButton("Screenshot", "PicxyGhostButtonStyle", async () => await ScreenshotAsync(instance), instance.Status == InstanceStatus.Running));
         buttons.Add(ActionButton("Delete", "PicxyDangerButtonStyle", async () => await DeleteAsync(instance), true));
@@ -273,6 +274,28 @@ public sealed partial class DevicesPage : UserControl
         if (file is null) return;
         await InstanceExporter.ExportAsync(instance, file.Path);
         MainWindowInstance?.SetStatus($"Exported '{instance.Name}' to {file.Path}");
+    }
+
+    /// <summary>
+    /// PICXY's own device-control surface (navigation keys, power, volume, rotate, screenshot) built
+    /// with the app's design tokens, replacing the emulator's stock Qt toolbar for day-to-day use.
+    /// </summary>
+    private async Task ShowControlsAsync(Instance instance)
+    {
+        if (_services is null) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Device controls",
+            Content = new ScrollViewer
+            {
+                Content = DeviceControlPanel.Create(_services, instance),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            },
+            CloseButtonText = "Close",
+            RequestedTheme = ElementTheme.Dark
+        };
+        await dialog.ShowAsync();
     }
 
     private async Task ShowConsoleAsync(Instance instance)

@@ -22,8 +22,12 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Spacing="6">
-                            <TextBlock Text="Android version" Style="{StaticResource PicxyCaptionText}" />
-                            <ComboBox x:Name="VersionBox" Style="{StaticResource PicxyComboBoxStyle}" SelectionChanged="OnVersionChanged" />
+                            <TextBlock Text="Android release" Style="{StaticResource PicxyCaptionText}" />
+                            <Border Style="{StaticResource PicxyPillStyle}" HorizontalAlignment="Left">
+                                <TextBlock x:Name="VersionLabel" Text="Android 14 (API 34) · Google APIs · x86_64"
+                                           Style="{StaticResource PicxyBodyText}"
+                                           Foreground="{StaticResource PicxyWhitePrimaryBrush}" />
+                            </Border>
                             <TextBlock x:Name="VersionHint" Text="" Style="{StaticResource PicxyCaptionText}"
                                        TextWrapping="Wrap" Foreground="{StaticResource PicxyWhiteSoftBrush}" />
                         </StackPanel>
@@ -114,6 +118,7 @@
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button x:Name="SaveButton" Content="Create device" Style="{StaticResource PicxyPrimaryButtonStyle}" Click="OnSaveClick" />
                 <Button x:Name="RecommendButton" Content="Apply hardware recommendations" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnRecommendClick" />
+                <TextBlock x:Name="RecommendationNote" Text="" Style="{StaticResource PicxyCaptionText}" VerticalAlignment="Center" />
                 <Button x:Name="CancelButton" Content="Reset" Style="{StaticResource PicxyGhostButtonStyle}" Click="OnResetClick" />
             </StackPanel>
         </StackPanel>

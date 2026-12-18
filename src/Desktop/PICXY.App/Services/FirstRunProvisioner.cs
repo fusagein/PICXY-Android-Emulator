@@ -24,10 +24,7 @@ public sealed class FirstRunProvisioner
     }
 
     /// <summary>Default Android system image installed on first run (Google APIs, Android 14, x86_64).</summary>
-    public static readonly AndroidVersion[] DefaultImages =
-    [
-        AndroidCatalog.Supported.First(v => v.Id == "android-14")
-    ];
+    public static readonly AndroidVersion[] DefaultImages = [AndroidCatalog.Default];
 
     public bool NeedsProvisioning =>
         !_services.Engine.IsEmulatorInstalled
