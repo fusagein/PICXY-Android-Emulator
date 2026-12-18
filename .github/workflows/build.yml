@@ -294,7 +294,7 @@ jobs:
           body: |
             ## PICXY Android Emulator — v0.1.0-alpha.${{ github.run_number }}
 
-            Native Windows Android emulator (WinUI 3 + .NET 10 + C++20 + Rust + Android Emulator/QEMU + WHPX).
+            Native Windows Android emulator (WinUI 3 + .NET 10 + C++20 + Rust + Android Emulator/QEMU + WHPX / AEHD).
 
             ### What is in this build
             - WinUI 3 desktop app: Dashboard, My Devices, Create Device, App Manager, Game Controls,
@@ -317,11 +317,27 @@ jobs:
                unpacked once on first launch (~1 minute).
             3. Create a device and press Start.
 
+            ### CPU acceleration — read this before pressing Start
+            The Android emulator needs a hardware CPU accelerator. PICXY supports both and reports
+            exactly which one is active in **Diagnostics**:
+            - **WHPX** — the Windows Hypervisor Platform API (needs that Windows optional feature plus
+              an active hypervisor: Hyper-V / VBS).
+            - **AEHD** — Google\'s Android Emulator Hypervisor Driver, bundled inside the product (176 KB,
+              no download). It needs Intel VT-x / AMD-V enabled in the BIOS and does **not** need Hyper-V.
+              Install it from **Diagnostics → Install acceleration driver (AEHD)** (administrator prompt),
+              then reboot.
+
+            Diagnostics now also shows **VT-x / AMD-V in firmware** and **Hypervisor present**, so the
+            missing step is always visible. Without either accelerator the instance is not started at all
+            — with a message that says what to enable, instead of an emulator crash.
+
             ### Updating an existing install (93 MB instead of 1.6 GB)
-            `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application and the
-            launcher — no `app\engine\`. Close PICXY, extract it over your existing `PICXY\` folder and
+            `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application, the
+            launcher, the 2.4 MB `app\engine\emulator\lib` runtime patch and the 176 KB AEHD package —
+            no `app\engine\` image. Close PICXY, extract it over your existing `PICXY\` folder and
             choose "Replace the files in the destination". Your devices, settings and the bundled
-            Android engine stay untouched.
+            Android engine stay untouched. This build also fixes the missing emulator output capture:
+            every `FATAL` / `ERROR` line from `emulator.exe` is now written to `app.log`.
 
             ### Notes
             - Hardware virtualization (WHPX / VT-x / AMD-V) is required for usable performance.
