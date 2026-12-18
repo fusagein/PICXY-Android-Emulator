@@ -143,11 +143,35 @@ public sealed partial class DiagnosticsPage : UserControl
     private async void OnInstallAehdClick(object sender, RoutedEventArgs e)
     {
         if (_services is null || _busy) return;
+        // The installed copy under tools\aehd is used when present; otherwise the bundled copy
+        // (app\engine\tools\aehd) is installed on the fly, so the button also works on a machine
+        // whose engine was provisioned by an earlier release (where tools\aehd does not exist yet).
         var aehdDir = Path.Combine(_services.Paths.ToolsRoot, "aehd");
+        var bundledAehd = _services.Bundle.BundleRoot is { } root ? Path.Combine(root, "tools", "aehd") : null;
+        if (!File.Exists(Path.Combine(aehdDir, "silent_install.bat")))
+        {
+            if (bundledAehd is null || !File.Exists(Path.Combine(bundledAehd, "silent_install.bat")))
+            {
+                EngineLogText.Text = "The AEHD package is not present in this build. Re-extract the product (or the update zip) over the PICXY folder to restore app\\engine\\tools\\aehd.";
+                return;
+            }
+            EngineLogText.Text = "Copying the AEHD driver package from the bundled engine…";
+            try
+            {
+                Directory.CreateDirectory(aehdDir);
+                foreach (var file in Directory.GetFiles(bundledAehd))
+                    File.Copy(file, Path.Combine(aehdDir, Path.GetFileName(file)), overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                EngineLogText.Text = "Could not copy the AEHD package: " + ex.Message;
+                return;
+            }
+        }
         var installer = Path.Combine(aehdDir, "silent_install.bat");
         if (!File.Exists(installer))
         {
-            EngineLogText.Text = "The AEHD package is not present. Run the first-run repair (Settings → Repair) to restore it from the bundle.";
+            EngineLogText.Text = "The AEHD installer script is missing from the package.";
             return;
         }
 

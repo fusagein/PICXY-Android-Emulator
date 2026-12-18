@@ -322,7 +322,7 @@ jobs:
             exactly which one is active in **Diagnostics**:
             - **WHPX** — the Windows Hypervisor Platform API (needs that Windows optional feature plus
               an active hypervisor: Hyper-V / VBS).
-            - **AEHD** — Google\'s Android Emulator Hypervisor Driver, bundled inside the product (176 KB,
+            - **AEHD** — Google's Android Emulator Hypervisor Driver, bundled inside the product (176 KB,
               no download). It needs Intel VT-x / AMD-V enabled in the BIOS and does **not** need Hyper-V.
               Install it from **Diagnostics → Install acceleration driver (AEHD)** (administrator prompt),
               then reboot.
