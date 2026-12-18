@@ -43,11 +43,16 @@ public sealed class AvdConfigWriter
         Directory.CreateDirectory(_avdHome);
         Directory.CreateDirectory(AvdRootDirectory(instance));
 
+        // The .ini values follow the AVD contract used by avdmanager: `target` is the target name
+        // with the API level - "android-34" for Android 14, NOT "android-14" (which reads as API 14,
+        // i.e. Android 4.0, and made the emulator reject the boot configuration).
         var ini = new StringBuilder()
             .AppendLine("avd.ini.encoding=UTF-8")
             .Append("path=").AppendLine(avdDir)
             .Append("path.rel=avd/").AppendLine(AvdName(instance) + ".avd")
-            .Append("target=").AppendLine(version.Id)
+            .Append("target=android-").AppendLine(version.ApiLevel.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Append("avd.id=").AppendLine(AvdName(instance))
+            .Append("avd.name=").AppendLine(instance.Name)
             .ToString();
         File.WriteAllText(AvdIniFile(instance), ini, new UTF8Encoding(false));
 

@@ -85,7 +85,33 @@ public sealed class OfflineBundleTests : IDisposable
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllText(file, "x");
         }
+        // The emulator 37.x launcher also needs <sdk>/platform-tools; without it the launcher dies
+        // with an access violation. This check makes that contract explicit.
+        Assert.Contains("platform-tools", bundle.MissingEmulatorRuntime());
+        Directory.CreateDirectory(Path.Combine(paths.ToolsRoot, "platform-tools"));
+        File.WriteAllText(Path.Combine(paths.ToolsRoot, "platform-tools", "adb.exe"), "stub");
         Assert.Empty(bundle.MissingEmulatorRuntime());
+    }
+
+    /// <summary>
+    /// The launcher resolves ANDROID_SDK_ROOT by requiring a platform-tools folder directly under
+    /// it. PICXY keeps ADB in tools\platform-tools, so the bundle must be able to link the two.
+    /// </summary>
+    [Fact]
+    public void Sdk_root_platform_tools_link_is_created_when_missing()
+    {
+        var paths = PicxyPaths.Default(_root);
+        paths.EnsureCreated();
+        Directory.CreateDirectory(Path.Combine(paths.ToolsRoot, "platform-tools"));
+        File.WriteAllText(Path.Combine(paths.ToolsRoot, "platform-tools", "adb.exe"), "stub");
+
+        var bundle = new OfflineBundle(paths, new SilentLogger());
+        var atSdkRoot = Path.Combine(paths.EngineRoot, "platform-tools");
+        Assert.False(Directory.Exists(atSdkRoot));
+
+        Assert.True(bundle.EnsureSdkRootPlatformTools());
+        Assert.True(Directory.Exists(atSdkRoot));
+        Assert.True(File.Exists(Path.Combine(atSdkRoot, "adb.exe")));
     }
 
     /// <summary>A bundle whose .pri/source.properties/system.img.zst are present must be detected as needing expansion.</summary>
@@ -173,5 +199,46 @@ public sealed class OfflineBundleTests : IDisposable
         var detector = new PICXY.Core.Hardware.HardwareDetector(new SilentLogger());
         detector.Invalidate();
         Assert.NotNull(detector);
+    }
+
+    [Fact]
+    public void Emulator_arguments_never_use_a_retired_renderer_name()
+    {
+        // emulator 37.x removed swiftshader_indirect / angle_indirect. Every GPU mode must map to a
+        // name that the shipped binary accepts (-help-gpu lists auto|host|software|lavapipe|swiftshader|swangle).
+        var valid = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "auto", "host", "software", "lavapipe", "swiftshader", "swangle"
+        };
+
+        using var temp = new TempRoot();
+        var paths = PicxyPaths.Default(temp.Path);
+        paths.EnsureCreated();
+        var manager = new EmulatorProcessManager(paths.EngineRoot, new SilentLogger(), paths.AvdRoot);
+        var instance = new Instance { AndroidVersionId = "android-14", UseHardwareAcceleration = true };
+
+        // Configured modes
+        foreach (var mode in Enum.GetValues<GpuMode>())
+        {
+            instance.GpuMode = mode;
+            var args = manager.BuildArguments(instance);
+            var gpu = args[args.IndexOf("-gpu") + 1];
+            Assert.Contains(gpu, valid);
+            Assert.DoesNotContain("swiftshader_indirect", args);
+            Assert.DoesNotContain("angle_indirect", args);
+        }
+
+        // Software renderer ladder entries must all be valid names too.
+        foreach (var renderer in EmulatorProcessManager.SoftwareRenderers)
+            Assert.Contains(renderer, valid);
+
+        // -accel on must be passed when acceleration is on (no TCG fallback).
+        instance.GpuMode = GpuMode.Auto;
+        var accelArgs = manager.BuildArguments(instance);
+        Assert.Equal("on", accelArgs[accelArgs.IndexOf("-accel") + 1]);
+
+        // And an explicit renderer override always wins.
+        var withOverride = manager.BuildArguments(instance, gpuOverride: "swangle");
+        Assert.Equal("swangle", withOverride[withOverride.IndexOf("-gpu") + 1]);
     }
 }

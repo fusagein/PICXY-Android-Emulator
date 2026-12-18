@@ -56,10 +56,19 @@ public sealed class FirstRunProvisioner
                 var restored = await _services.Bundle.RepairEmulatorRuntimeAsync(ct).ConfigureAwait(false);
                 if (restored > 0)
                 {
-                    _services.Logger.Info("Provisioning", $"Repaired the installed emulator engine ({restored} file(s) restored from the bundle).");
+                    _services.Logger.Info("Provisioning", $"Repaired the installed emulator engine ({restored} item(s) restored from the bundle).");
                     Report("Engine repaired — nothing was downloaded.", 100);
                     return !NeedsProvisioning;
                 }
+            }
+
+            // A healthy install still has to satisfy the emulator launcher's SDK-root contract:
+            // engine\platform-tools must resolve, otherwise the launcher dies with 0xC0000005
+            // before Android starts. Cheap to check, silent when already satisfied.
+            if (_services.Bundle.IsAvailable && !Directory.Exists(Path.Combine(_services.Paths.EngineRoot, "platform-tools")))
+            {
+                if (_services.Bundle.EnsureSdkRootPlatformTools())
+                    _services.Logger.Info("Provisioning", "Linked engine/platform-tools for the emulator launcher (plain SDK layout).");
             }
 
             // ── 1. Local bundle first: everything is already on disk ────────────────

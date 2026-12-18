@@ -30,6 +30,7 @@ public sealed class AppServices : IDisposable
     public FirstRunProvisioner Provisioner { get; }
     public OfflineBundle Bundle { get; }
     public AcceleratorInstaller Accelerator { get; }
+    public CrashReportReader Crashes { get; } = new();
 
     /// <summary>Hardware probe result, loaded lazily once and shared by the whole app.</summary>
     public HardwareSnapshot? HostHardware { get; private set; }

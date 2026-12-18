@@ -256,18 +256,69 @@ public sealed class InstanceService
         instance.LastError = null;
         InstanceStateChanged?.Invoke(instance);
 
+        // Contract check the emulator launcher performs silently: ANDROID_SDK_ROOT must contain a
+        // platform-tools directory, otherwise the launcher crashes with an access violation before
+        // Android starts. Cheap (one Directory.Exists when already satisfied).
+        if (!Directory.Exists(Path.Combine(_services.Paths.EngineRoot, "platform-tools")))
+            _services.Bundle.EnsureSdkRootPlatformTools();
+
         // Materialise the AVD definition before every start so config changes always apply.
         _services.Avd.Write(instance);
         var serial = SerialFor(instance);
 
-        var result = await _services.Emulators.StartAsync(instance, _services.Engine.EmulatorExecutable).ConfigureAwait(false);
-        if (!result.Success)
+        // ── Renderer ladder ────────────────────────────────────────────────────────────────────
+        // emulator 37.x picks its GPU renderer inside the process and aborts with 0xC0000005 when
+        // that renderer cannot be initialised (typical on a machine without a real GPU, or with an
+        // old integrated driver). The emulator prints only "Graphics backend: gfxstream" and dies, so
+        // the failure is invisible. PICXY therefore starts with the configured renderer, and if the
+        // process dies within 15 seconds it retries the remaining valid software renderers in order
+        // ("auto" is deliberately not in that list: auto resolves to the host GPU that just crashed).
+        var candidates = new List<string?> { null };   // null = as configured
+        if (instance.GpuMode is GpuMode.Auto or GpuMode.Host or GpuMode.AngleIndirect or GpuMode.AngleD3D11)
+            candidates.AddRange(EmulatorProcessManager.SoftwareRenderers);
+        else
+            candidates.AddRange(EmulatorProcessManager.SoftwareRenderers.Where(r => !string.Equals(r, RendererArgument(instance), StringComparison.OrdinalIgnoreCase)));
+
+        EmulatorLaunchResult? result = null;
+        string? lastRenderer = null;
+        for (var attempt = 0; attempt < candidates.Count; attempt++)
         {
+            var gpu = candidates[attempt];
+            lastRenderer = gpu ?? RendererArgument(instance);
+            result = await _services.Emulators.StartAsync(instance, _services.Engine.EmulatorExecutable, gpuOverride: gpu).ConfigureAwait(false);
+            if (!result.Success) break;
+
+            if (attempt == candidates.Count - 1) break;   // last chance: keep it even if it dies
+
+            // Wait a short while: a renderer that cannot be initialised kills the process almost at once.
+            var alive = await WaitBrieflyAsync(instance.Id, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            if (alive) break;
+
+            _services.Logger.Info("Instances", $"Renderer '{lastRenderer}' did not survive the first 15 s for '{instance.Name}' (exit {LastExitCode(instance.Id)}) — trying the next one.");
+            BootProgress?.Invoke($"Renderer '{lastRenderer}' failed — retrying with software rendering…");
+            await Task.Delay(1200).ConfigureAwait(false);
+        }
+
+        if (result is null || !result.Success)
+        {
+            var error = result?.Error ?? "The emulator process could not be started.";
             instance.Status = InstanceStatus.Crashed;
-            instance.LastError = result.Error;
-            _services.Logger.Error("Instances", $"Failed to start '{instance.Name}': {result.Error}");
+            instance.LastError = error;
+            _services.Logger.Error("Instances", $"Failed to start '{instance.Name}': {error}");
             InstanceStateChanged?.Invoke(instance);
-            throw new InvalidOperationException(result.Error ?? "The emulator process could not be started.");
+            throw new InvalidOperationException(error);
+        }
+
+        if (lastRenderer is not null && !string.Equals(lastRenderer, RendererArgument(instance), StringComparison.OrdinalIgnoreCase))
+        {
+            // The renderer that worked is remembered on the instance so the next start is instant.
+            _services.Logger.Info("Instances", $"'{instance.Name}' is running with the '{lastRenderer}' renderer; saving it.");
+            instance.GpuMode = lastRenderer switch
+            {
+                "host" => GpuMode.Host,
+                "swangle" => GpuMode.AngleIndirect,
+                _ => GpuMode.SwiftShader
+            };
         }
 
         instance.ProcessId = result.ProcessId;
@@ -281,6 +332,33 @@ public sealed class InstanceService
         _ = Task.Run(() => WaitForBootAsync(instance, serial));
     }
 
+    /// <summary>The renderer flag value PICXY would pass for this instance's configured GPU mode.</summary>
+    private static string RendererArgument(Instance instance) => instance.GpuMode switch
+    {
+        GpuMode.Host => "host",
+        GpuMode.AngleIndirect => "swangle",
+        GpuMode.AngleD3D11 => "swangle",
+        GpuMode.SwiftShader => "swiftshader",
+        _ => "auto"
+    };
+
+    /// <summary>Polls the process for a short window: true when it is still alive at the end.</summary>
+    private async Task<bool> WaitBrieflyAsync(Guid instanceId, TimeSpan window)
+    {
+        var until = DateTimeOffset.UtcNow.Add(window);
+        while (DateTimeOffset.UtcNow < until)
+        {
+            if (!_services.Emulators.IsRunning(instanceId)) return false;
+            await Task.Delay(700).ConfigureAwait(false);
+        }
+        return _services.Emulators.IsRunning(instanceId);
+    }
+
+    private int? LastExitCode(Guid instanceId)
+        => _lastExitCode.TryGetValue(instanceId, out var code) ? code : null;
+
+    private readonly Dictionary<Guid, int?> _lastExitCode = new();
+
     private async Task WaitForBootAsync(Instance instance, string serial)
     {
         try
@@ -291,7 +369,7 @@ public sealed class InstanceService
             {
                 if (!_services.Emulators.IsRunning(instance.Id))
                 {
-                    MarkCrashed(instance, "The emulator process exited before Android finished booting." + EmulatorOutputHint(instance));
+                    MarkCrashed(instance, "The emulator process exited before Android finished booting." + EmulatorOutputHint(instance) + DescribeCrash(instance.Name));
                     return;
                 }
                 var connect = await _services.Adb.ConnectAsync(serial).ConfigureAwait(false);
@@ -326,6 +404,25 @@ public sealed class InstanceService
         }
     }
 
+    /// <summary>
+    /// Reads the Windows "Application Error" event for the emulator process: it names the DLL that
+    /// aborted (for example libgfxstream_backend.dll or vulkan-1.dll). The emulator prints nothing
+    /// itself before an access violation, so this is what turns "exited with -1073741819" into a
+    /// diagnosis. Logged at INFO and appended to the user-facing message.
+    /// </summary>
+    private string DescribeCrash(string instanceName)
+    {
+        try
+        {
+            var detail = _services.Crashes.FindLatest("qemu-system-x86_64.exe", DateTimeOffset.UtcNow.AddSeconds(-40))
+                         ?? _services.Crashes.FindLatest("emulator.exe", DateTimeOffset.UtcNow.AddSeconds(-40));
+            if (detail is null) return string.Empty;
+            _services.Logger.Info("Crash", $"'{instanceName}': {detail}");
+            return $" The graphics renderer aborted inside {detail.FaultingModule} ({detail.ExceptionCode}).";
+        }
+        catch { return string.Empty; }
+    }
+
     /// <summary>Last meaningful emulator log line, appended to boot failures so the UI explains what the
     /// emulator actually said instead of only "it failed".</summary>
     private string EmulatorOutputHint(Instance instance)
@@ -350,7 +447,7 @@ public sealed class InstanceService
         else if (info.ExitCode is int code && code != 0)
         {
             instance.Status = InstanceStatus.Crashed;
-            instance.LastError = $"Emulator exited with code {code}. {info.LastOutputLine}";
+            instance.LastError = $"Emulator exited with code {code}. {info.LastOutputLine}{DescribeCrash(instance.Name)}";
             instance.ProcessId = null;
         }
         else
@@ -360,6 +457,7 @@ public sealed class InstanceService
             instance.StartedUtc = null;
         }
 
+        try { lock (_lastExitCode) _lastExitCode[info.InstanceId] = info.ExitCode; } catch { /* diagnostic only */ }
         if (info.ExitCode is int exitCode) _services.Logger.Info("Instances", $"'{instance.Name}' process exited with code {exitCode}.");
         _ = _services.Store.SaveAsync(instance);
         InstanceStateChanged?.Invoke(instance);

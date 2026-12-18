@@ -259,6 +259,63 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4j. The real cause of the 0xC0000005 — a missing `platform-tools` folder under the SDK root (alpha.44)
+
+After alpha.43 the accelerator finally worked (AEHD installed itself, `-accel on` was passed, the
+emulator printed its banner) and the process still died with `-1073741819` about 250 ms later. The
+log showed only:
+
+```
+INFO | Android emulator version 37.4.4.0 (build_id 17187113)
+INFO | Graphics backend: gfxstream
+emulator: INFO: Use user provided system path ...\system-images\android-34\google_apis\x86_64
+```
+
+### Reproduced locally
+
+The Linux build of the same emulator (37.4.4, `build_id 17187113`) was downloaded with the same
+Android 14 image and driven with the exact same arguments. It segfaulted (SIGSEGV, exit 139) after
+the identical three lines — the same failure, on a different OS.
+
+Binary search over the launch environment isolated one variable:
+
+| SDK layout under `ANDROID_SDK_ROOT` | Result |
+| :--- | :--- |
+| `emulator/` + `system-images/` (what PICXY installs) | **SIGSEGV**, 3 lines of output |
+| the same + `platform-tools/adb` present | passes the SDK check, reaches the disk check, **QEMU starts** |
+
+The emulator 37.x launcher validates `ANDROID_SDK_ROOT` by looking for `<sdk>/platform-tools`. When
+that folder is absent it prints *nothing* and crashes with an access violation. PICXY keeps ADB in
+`tools\platform-tools` (nicer folder layout) — so the launcher never saw it. That single missing
+directory is what produced `0xC0000005` from alpha.25 onwards, through every previous "fix".
+
+### Fix
+
+* `OfflineBundle.MissingEmulatorRuntime()` now also reports `platform-tools` when neither
+  `engine\platform-tools` nor `tools\platform-tools` exists — so the existing repair path fires.
+* `OfflineBundle.EnsureSdkRootPlatformTools()` creates `engine\platform-tools` as a **directory
+  junction** to `tools\platform-tools` (no copy, no admin rights, instant), falling back to
+  `mklink /J` and finally to a copy.
+* It runs in three places so the state is guaranteed: after the bundle install, in the first-run
+  provisioner, and right before every emulator start (`InstanceService.StartAsync`).
+
+### Also fixed in this round
+
+* `AvdConfigWriter` wrote `target=android-14` in the AVD `.ini`: the AVD contract wants the API
+  level (`target=android-34`). `android-14` reads as *API 14 / Android 4.0*. It is now derived from
+  `AndroidVersion.ApiLevel`, and the ini also carries `avd.id` and `avd.name` like `avdmanager` writes.
+* Renderer names: `EmulatorProcessManager` and `AvdConfigWriter` now only ever emit names the 37.x
+  binary accepts (`auto|host|software|lavapipe|swiftshader|swangle`); `swiftshader_indirect` and
+  `angle_indirect` are gone.
+* **Renderer ladder**: if the emulator dies within 15 seconds of a start, PICXY retries the remaining
+  software renderers in order (`swiftshader` → `swangle` → `lavapipe` → `software`), remembers the one
+  that survived, and logs every attempt. A renderer that cannot initialise can no longer end a launch.
+* **Crash detail**: `CrashReportReader` reads the Windows "Application Error" event (`wevtutil`)
+  and names the faulting module. It is written to `app.log` and appended to the user-facing message,
+  so a native crash is never silent again.
+
+Tests: **62/62**.
+
 ## 4i. "VT-x in firmware: off" was a false negative — and the accelerator is now installed automatically (alpha.43)
 
 The user's report: the new message said `WHPX=False, AEHD=False, hypervisor present: no, VT-x in firmware: off`

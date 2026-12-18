@@ -13,6 +13,9 @@ namespace PICXY.EmulatorManager;
 /// Layout of the bundle (produced by build/scripts/build-all.ps1, trimmed from Google's zips):
 ///   engine/emulator/**                 ~950 MB  Android Emulator (x86_64)
 ///   engine/tools/platform-tools/**       ~15 MB ADB, fastboot, ...
+///   engine/platform-tools/**             the same ADB folder, where the emulator 37.x launcher
+///                                        insists on finding it under ANDROID_SDK_ROOT (without it
+///                                        the launcher segfaults with no message at all)
 ///   engine/system-images/android-34/google_apis/x86_64/**   ~2.7 GB  source.properties, ramdisk.img, ...
 ///   engine/system-images/android-34/google_apis/x86_64/system.img.zst   ~1.1 GB compressed 4 GB image
 ///   engine/offline-bundle.json         versions + SHA-1 of every archive the engine came from
@@ -93,6 +96,8 @@ public sealed class OfflineBundle
                 Report("Installing ADB platform-tools from the bundled copy…", 28);
                 await Task.Run(() => CopyDirectory(bundledTools, targetTools), ct).ConfigureAwait(false);
             }
+            Report("ADB platform-tools ready.", 28);
+            await Task.Run(() => EnsureSdkRootPlatformTools(), ct).ConfigureAwait(false);
             Report("ADB platform-tools ready.", 30);
 
             // 2b. Android Emulator Hypervisor Driver (AEHD) ---------------------------------
@@ -219,7 +224,83 @@ public sealed class OfflineBundle
     {
         var emulatorTarget = Path.Combine(_paths.EngineRoot, "emulator");
         if (!File.Exists(Path.Combine(emulatorTarget, "emulator.exe"))) return [];
-        return RequiredEmulatorRuntime.Where(relative => !File.Exists(Path.Combine(emulatorTarget, relative))).ToList();
+        var missing = RequiredEmulatorRuntime.Where(relative => !File.Exists(Path.Combine(emulatorTarget, relative))).ToList();
+
+        // The emulator 37.x launcher validates ANDROID_SDK_ROOT by looking for <sdk>/platform-tools.
+        // When that folder is absent it does not print an error - it crashes with an access violation
+        // (0xC0000005 on Windows, SIGSEGV on Linux) right after "Use user provided system path".
+        // PICXY keeps ADB in tools\platform-tools, so this is a separate, explicit contract check.
+        if (!Directory.Exists(Path.Combine(_paths.EngineRoot, "platform-tools")) &&
+            !Directory.Exists(Path.Combine(_paths.ToolsRoot, "platform-tools")))
+        {
+            missing.Add("platform-tools");
+        }
+        return missing;
+    }
+
+    /// <summary>
+    /// Makes <c>engine\platform-tools</c> resolvable for the emulator launcher.
+    /// A directory junction is used instead of copying ~15 MB: it costs no disk, needs no
+    /// administrator rights and keeps a single source of truth for ADB.
+    /// </summary>
+    public bool EnsureSdkRootPlatformTools()
+    {
+        try
+        {
+            var atSdkRoot = Path.Combine(_paths.EngineRoot, "platform-tools");
+            if (Directory.Exists(atSdkRoot)) return true;
+
+            var source = new[]
+            {
+                Path.Combine(_paths.ToolsRoot, "platform-tools"),
+                BundleRoot is null ? string.Empty : Path.Combine(BundleRoot, "tools", "platform-tools")
+            }.FirstOrDefault(d => !string.IsNullOrEmpty(d) && File.Exists(Path.Combine(d, "adb.exe")));
+            if (source is null) return false;
+
+            Directory.CreateDirectory(_paths.EngineRoot);
+            if (!CreateJunction(atSdkRoot, source))
+            {
+                // Junctions unavailable (unusual file system): fall back to a real copy.
+                CopyDirectory(source, atSdkRoot);
+            }
+            var ok = File.Exists(Path.Combine(atSdkRoot, "adb.exe"));
+            if (ok) _logger.Info("Bundle", $"Linked engine/platform-tools -> {source} (the emulator launcher requires it under the SDK root).");
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Bundle", $"Could not provide engine/platform-tools: {ex.Message}");
+            return false;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateSymbolicLinkW(string lpSymlinkFileName, string lpSymlinkTargetFileName, uint dwFlags);
+
+    /// <summary>Creates a directory junction (no elevation required) with a symbolic link as fallback.</summary>
+    private static bool CreateJunction(string linkPath, string targetPath)
+    {
+        // Directory junction == symbolic link with the "directory" + "allow unprivileged create" flag.
+        const uint SYMBOLIC_LINK_FLAG_DIRECTORY = 0x1;
+        const uint SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE = 0x2;
+        try
+        {
+            if (Directory.Exists(linkPath)) return true;
+            if (CreateSymbolicLinkW(linkPath, targetPath, SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) return true;
+
+            // Fall back to cmd's mklink /J (junction) which works on every NTFS volume without privileges.
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{targetPath}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var process = System.Diagnostics.Process.Start(psi);
+            process?.WaitForExit(4000);
+            return Directory.Exists(linkPath);
+        }
+        catch { return false; }
     }
 
     /// <summary>
@@ -268,8 +349,13 @@ public sealed class OfflineBundle
             }
         }, ct).ConfigureAwait(false);
 
+        // The launcher's SDK-root contract (engine\platform-tools) is repaired here too: it is
+        // what stops the silent access violation at emulator start-up.
+        if (!Directory.Exists(Path.Combine(_paths.EngineRoot, "platform-tools")) && EnsureSdkRootPlatformTools())
+            restored++;
+
         if (restored > 0)
-            _logger.Info("Bundle", $"Restored {restored} missing emulator runtime file(s) from {bundledEmulator}");
+            _logger.Info("Bundle", $"Restored {restored} missing emulator runtime item(s) from {bundledEmulator}");
         else
             _logger.Warn("Bundle", "Emulator runtime files are missing and the bundled copy does not contain them either; a full download of the portable zip is required once.");
 

@@ -67,7 +67,13 @@ public sealed class EmulatorProcessManager : IDisposable
     public IReadOnlyList<string> GetOutputTail(Guid instanceId) =>
         _output.TryGetValue(instanceId, out var list) ? list.ToList() : [];
 
-    public List<string> BuildArguments(Instance instance, bool forSnapshotLoad = false)
+    /// <summary>
+    /// Renderer names that emulator 37.x actually accepts (-help-gpu): auto | host | software |
+    /// lavapipe | swiftshader | swangle. "swiftshader_indirect" and "angle_indirect" were removed.
+    /// </summary>
+    public static readonly string[] SoftwareRenderers = ["swiftshader", "swangle", "lavapipe", "software"];
+
+    public List<string> BuildArguments(Instance instance, bool forSnapshotLoad = false, string? gpuOverride = null)
     {
         var avdName = AvdConfigWriter.AvdName(instance);
         var args = new List<string>
@@ -80,13 +86,14 @@ public sealed class EmulatorProcessManager : IDisposable
             // are no longer valid values (-help-gpu lists auto|host|software|lavapipe|swiftshader|swangle).
             // Passing a retired value makes the emulator silently fall back to "auto", which then picks the
             // host GPU - and on a host without a usable GPU (or without WHPX) that renderer crashes.
-            "-gpu", instance.GpuMode switch
+            "-gpu", gpuOverride ?? instance.GpuMode switch
             {
-                GpuMode.Host => instance.UseHardwareAcceleration ? "host" : "swiftshader",
-                GpuMode.AngleIndirect => instance.UseHardwareAcceleration ? "angle_indirect" : "swangle",
-                GpuMode.AngleD3D11 => instance.UseHardwareAcceleration ? "angle_indirect" : "swangle",
+                GpuMode.Host => "host",
+                GpuMode.AngleIndirect => "swangle",
+                GpuMode.AngleD3D11 => "swangle",
                 GpuMode.SwiftShader => "swiftshader",
-                _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader"
+                // Auto: let the emulator choose, but never through a retired renderer name.
+                _ => "auto"
             }
         };
 
@@ -154,7 +161,7 @@ public sealed class EmulatorProcessManager : IDisposable
         return File.Exists(Path.Combine(dir, "system.img")) ? dir : null;
     }
 
-    public async Task<EmulatorLaunchResult> StartAsync(Instance instance, string emulatorExe, bool forSnapshotLoad = false, CancellationToken ct = default)
+    public async Task<EmulatorLaunchResult> StartAsync(Instance instance, string emulatorExe, bool forSnapshotLoad = false, CancellationToken ct = default, string? gpuOverride = null)
     {
         ArgumentNullException.ThrowIfNull(instance);
         if (_running.ContainsKey(instance.Id))
@@ -162,7 +169,7 @@ public sealed class EmulatorProcessManager : IDisposable
         if (!File.Exists(emulatorExe))
             return new EmulatorLaunchResult(false, null, string.Empty, $"Android Emulator binary not found at {emulatorExe}. Install the engine from Diagnostics first.");
 
-        var args = BuildArguments(instance, forSnapshotLoad);
+        var args = BuildArguments(instance, forSnapshotLoad, gpuOverride);
         var commandLine = $"{Quote(emulatorExe)} {string.Join(' ', args.Select(Quote))}";
         var startInfo = new ProcessStartInfo
         {

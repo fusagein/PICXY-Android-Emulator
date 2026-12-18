@@ -165,7 +165,8 @@ light.exe build/wix/PICXY.wixobj -o PICXY-Android-Emulator-Setup-x64.msi
 | Real Android boot | ✅ official Android Emulator engine; needs WHPX **or** the bundled AEHD driver (one-click install in Diagnostics) |
 | CPU accelerator installer | ✅ **automatic on Start** — Google's 176 KB AEHD driver is bundled and installed by PICXY (one UAC prompt); if Hyper-V is active the Windows Hypervisor Platform feature is enabled with DISM instead. Also available from Diagnostics |
 | Hardware detection | ✅ native: CPUID (VMX/SVM + hypervisor bit), `IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED)`, `WHvGetCapability`, registry — no PowerShell, no WMI timeout, no false "VT-x is off" |
-| Emulator diagnostics | ✅ every `FATAL` / `ERROR` line from `emulator.exe` is captured into `app.log` and the instance console |
+| Emulator diagnostics | ✅ every `FATAL` / `ERROR` line from `emulator.exe` is captured into `app.log` and the instance console; native crashes report the faulting module from the Windows event log |
+| Renderer resilience | ✅ valid 37.x renderer names only, plus an automatic fallback ladder (swiftshader → swangle → lavapipe → software) when a renderer fails to initialise |
 
 Not yet done in v0.1: on-screen key-mapping overlay, GPU-utilisation/temperature display,
 custom key-binding editor, UI-level smoke tests — see [`docs/DEV_REPORT.md`](docs/DEV_REPORT.md) § 4.

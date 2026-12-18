@@ -241,7 +241,9 @@ public class AvdConfigWriterTests
         var ini = File.ReadAllText(writer.AvdIniFile(instance));
 
         Assert.Contains("path=" + writer.AvdDirectory(instance), ini);
-        Assert.Contains("target=android-14", ini);
+        // The AVD ini `target` is the API level (android-34 for Android 14), not the catalogue id.
+        Assert.Contains("target=android-34", ini);
+        Assert.DoesNotContain("target=android-14", ini);
     }
 
     [Fact]

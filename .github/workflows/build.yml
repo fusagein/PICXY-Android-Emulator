@@ -317,6 +317,20 @@ jobs:
                unpacked once on first launch (~1 minute).
             3. Create a device and press Start.
 
+            ### Start-up crash fixed (0xC0000005)
+            The Android Emulator 37.x launcher needs a `platform-tools` folder directly under its SDK
+            root (`ANDROID_SDK_ROOT`). PICXY keeps ADB in `tools\platform-tools`, so the launcher found
+            none, printed nothing and died with an access violation a quarter of a second after start.
+            The bundle now links `engine\platform-tools` to the ADB folder automatically (a directory
+            junction: no copy, no admin rights), which is verified before every start.
+
+            Also in this build:
+            - the AVD `.ini` now writes `target=android-34` (API level) instead of `android-14`;
+            - every GPU renderer name is one the 37.x binary accepts (`auto|host|software|lavapipe|swiftshader|swangle`);
+            - if a renderer still fails, PICXY retries the remaining software renderers automatically
+              (swiftshader → swangle → lavapipe → software) and remembers the one that worked;
+            - native crashes report the faulting module from the Windows event log.
+
             ### CPU acceleration — automatic now
             The Android emulator needs a hardware CPU accelerator. PICXY supports both and installs the
             missing one for you:
