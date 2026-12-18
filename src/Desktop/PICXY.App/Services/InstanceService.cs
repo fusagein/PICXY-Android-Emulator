@@ -206,12 +206,11 @@ public sealed class InstanceService
                     ? "Turn on 'Windows Hypervisor Platform' in 'Turn Windows features on or off' and reboot, or open Diagnostics and click 'Install acceleration driver (AEHD)'."
                     : hardware.VirtualizationFirmwareEnabled
                         ? "Open Diagnostics and click 'Install acceleration driver (AEHD)' - it needs administrator rights and one reboot."
-                        : "Intel VT-x / AMD-V is switched OFF in your firmware (BIOS): enable 'Intel Virtualization Technology' (VT-x) / 'SVM Mode', save and reboot. Then open Diagnostics and click 'Install acceleration driver (AEHD)'."
-                        : "Enable Intel VT-x / AMD-V ('Virtualization Technology') in your firmware (BIOS) settings first, then open Diagnostics and click 'Install acceleration driver (AEHD)'.";
+                        : "Intel VT-x / AMD-V is switched OFF in your firmware (BIOS): enable 'Intel Virtualization Technology' (VT-x) / 'SVM Mode', save and reboot. Then open Diagnostics and click 'Install acceleration driver (AEHD)'.";
                 throw new InvalidOperationException(
                     $"'{instance.Name}' asks for hardware acceleration, but this PC has no usable CPU accelerator " +
                     $"(WHPX={hardware.WhpxAvailable}, AEHD={hardware.AehdAvailable}, hypervisor present: {(hardware.HypervisorPresent ? "yes" : "no")}). {fix} " +
-                    "Alternatively open Configure and switch 'Hardware acceleration' off to boot in software emulation (very slow).");
+                    "Software emulation is not an alternative: an x86_64 image does not boot in that mode on Windows.");
             }
         }
 
