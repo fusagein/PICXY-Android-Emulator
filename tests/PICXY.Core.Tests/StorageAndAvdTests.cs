@@ -225,7 +225,8 @@ public class AvdConfigWriterTests
         Assert.Contains("hw.lcd.height=1080", config);
         Assert.Contains("hw.lcd.density=320", config);
         Assert.Contains("disk.dataPartition.size=16384M", config);
-        Assert.Contains("hw.gpu.mode=swiftshader_indirect", config);
+        // Emulator 37.x: the SwiftShader renderer is called "swiftshader" (swiftshader_indirect was removed).
+        Assert.Contains("hw.gpu.mode=swiftshader", config);
         Assert.Contains("image.sysdir.1=system-images/android-34/google_apis/x86_64/", config);
         Assert.Contains("abi.type=x86_64", config);
     }

@@ -19,8 +19,10 @@
 ## 🧭 Overview
 
 PICXY Android Emulator is a **100% native Windows desktop application** that boots and runs real Android system
-images on top of the official Android Emulator / QEMU engine with **WHPX (Windows Hypervisor Platform)** hardware
-acceleration. There is no Electron, no WebView2, no HTML/CSS/JavaScript UI — every pixel is drawn by WinUI 3.
+images on top of the official Android Emulator / QEMU engine with hardware CPU acceleration — **WHPX (Windows
+Hypervisor Platform)** or Google's **AEHD (Android Emulator Hypervisor Driver)**, which ships inside the bundle and
+installs with one click from Diagnostics. There is no Electron, no WebView2, no HTML/CSS/JavaScript UI — every pixel
+is drawn by WinUI 3.
 
 | Layer | Technology | Responsibility |
 | :--- | :--- | :--- |
@@ -28,7 +30,7 @@ acceleration. There is no Electron, no WebView2, no HTML/CSS/JavaScript UI — e
 | Core engine | C# (.NET 10) class libraries | Instance store, ADB client, hardware detection, telemetry, logging |
 | Native engine | C++20 · CMake | IPC server (named pipe), Real-time telemetry, Win32 helpers |
 | Rust components | Rust 1.85 | `picxy-system` (hardware probe) · `picxy-monitor` (process telemetry) · `picxy-security` (signature & hash verification) |
-| Virtualization | Android Emulator (`emulator.exe` / QEMU) + WHPX | Android boot, vCPU, virtual memory, storage, snapshots |
+| Virtualization | Android Emulator (`emulator.exe` / QEMU) + WHPX / AEHD | Android boot, vCPU, virtual memory, storage, snapshots |
 
 <img src="assets/branding/picxy-mark-on-dark.png" width="96" alt="PICXY" align="right" />
 
@@ -160,7 +162,9 @@ light.exe build/wix/PICXY.wixobj -o PICXY-Android-Emulator-Setup-x64.msi
 | MSI installer + portable zip | ✅ built and published by the `windows` CI job — 1.62 GB portable, **offline engine included** |
 | Update-only zip | ✅ published with every release — 93 MB, app files only, no engine |
 | Offline Android engine | ✅ Android Emulator + ADB + Android 14 system image bundled in `app\engine\` |
-| Real Android boot | ✅ implemented through the official Android Emulator + WHPX engine |
+| Real Android boot | ✅ official Android Emulator engine; needs WHPX **or** the bundled AEHD driver (one-click install in Diagnostics) |
+| CPU accelerator installer | ✅ Diagnostics → **Install acceleration driver (AEHD)** — Google's 176 KB driver, bundled, elevated install, live `sc query aehd` status |
+| Emulator diagnostics | ✅ every `FATAL` / `ERROR` line from `emulator.exe` is captured into `app.log` and the instance console |
 
 Not yet done in v0.1: on-screen key-mapping overlay, GPU-utilisation/temperature display,
 custom key-binding editor, UI-level smoke tests — see [`docs/DEV_REPORT.md`](docs/DEV_REPORT.md) § 4.

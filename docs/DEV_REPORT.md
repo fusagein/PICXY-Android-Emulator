@@ -259,6 +259,65 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4h. Root cause of the 0xC0000005 exit — no CPU accelerator, and a silent output bug (alpha.38)
+
+Reported again after alpha.37: `emulator.exe` still exited with `-1073741819` (`0xC0000005`) one second
+after launch, and nothing appeared in `app.log`. Three separate defects were found and fixed.
+
+### 1. The emulator output was never captured (the reason every failure was undiagnosable)
+
+`EmulatorProcessManager.StartAsync` called `process.StandardOutput.ReadLineAsync()` **before**
+`process.Start()`. That throws `InvalidOperationException("StandardOut has not been redirected or the
+process hasn't started yet")`; the call was inside a `Task.Run` whose `catch { }` swallowed it. Result:
+the emulator's banner and its `FATAL | …` reason were never read, never logged and never shown in the
+console — every failed start looked like a mysterious instant exit.
+
+Fixed: the buffer and the output/error handlers are created before `Start()`, and the asynchronous
+readers are attached with `BeginOutputReadLine()` / `BeginErrorReadLine()` **after** `Start()`.
+`HandleOutput` now writes `FATAL`, `ERROR`, `PANIC`, `Failed` and `emulator:` lines to `app.log` at
+INFO, and the exit line carries the last three captured lines as a hint
+(`… exited (code=-1073741819) Output: FATAL | …`).
+
+### 2. `-gpu swiftshader_indirect` no longer exists in emulator 37.x
+
+`emulator -help-gpu` on build 37.4.4 lists `auto | host | software | lavapipe | swiftshader | swangle`;
+`swiftshader_indirect` and `angle_indirect` were removed. Passing a retired value makes the emulator
+log `Selected GPU option '…' is not valid, switching to 'auto' mode` — and `auto` picks the host GPU,
+which on a machine without a working accelerator aborts. `EmulatorProcessManager` and
+`AvdConfigWriter` now emit the 37.x names: `swiftshader` for software, `swangle` for ANGLE, `host`
+and `auto` only when hardware acceleration is actually on.
+
+### 3. `HypervisorPresent` was treated as WHPX, and WHPX was treated as the only accelerator
+
+* `HardwareDetector.DetectVirtualization` flattened every boolean from both `Win32_ComputerSystem`
+  and `Win32_Processor` into the single `hypervisor` flag, so `VirtualizationFirmwareEnabled=True`
+  (VT-x on in firmware) was reported as "hypervisor present". And `if (!whpx && hypervisor) whpx = true`
+  turned that into `WHPX=True` on machines where the WHPX API is not enabled.
+* The snapshot now carries `AehdAvailable` (Google's **Android Emulator Hypervisor Driver** service in
+  `HKLM\SYSTEM\CurrentControlSet\Services\aehd`), `VirtualizationFirmwareEnabled` (VT-x / AMD-V in
+  firmware) and derived `AccelerationAvailable` (= WHPX **or** AEHD) / `AccelerationKind`.
+* `ApplyRecommendations` no longer switches hardware acceleration off when WHPX is missing: it stays
+  on, the instance is never launched with `-accel off`, and `InstanceService.StartAsync` explains in
+  one sentence which of the two accelerators to enable and how.
+* `InstanceService.StartAsync` also refuses an instance whose switch was turned off manually —
+  software CPU emulation (TCG) cannot boot an x86_64 API-34 image on Windows 37.x (QEMU aborts), so
+  the user gets the instruction instead of a crash.
+
+### 4. AEHD ships inside the bundle
+
+`fetch-offline-engine.ps1` downloads Google's `aehd-windows_v2_2_0.zip` (176 KB, SHA-256
+`d3468deb…d8a19`), verifies it, and stages it as `engine/tools/aehd/` (`aehd.Inf`, `aehd.Sys`,
+`aehd.cat`, `silent_install.bat`). `OfflineBundle` installs it into the app's tools folder, and
+Diagnostics has a new **Install acceleration driver (AEHD)** button that runs `silent_install.bat`
+elevated (UAC), waits, then queries `sc query aehd` and reports `STATE: 4 RUNNING`. The update zip
+also carries this 176 KB folder, so an update delivers the fix without a 1.6 GB re-download.
+
+### 5. Diagnostics tells the truth now
+
+New rows: **CPU accelerator (WHPX)**, **CPU accelerator (AEHD)**, **Hypervisor present**,
+**VT-x / AMD-V in firmware**, **Acceleration that will be used** — each with the exact next step when
+it is not available. The troubleshooting list explains the BIOS + AEHD sequence in order.
+
 ## 4c. Shipped layout: one click, one folder (commercial-parity polish)
 
 The user asked for a folder as simple as LDPlayer/MuMu. The published output now looks the same

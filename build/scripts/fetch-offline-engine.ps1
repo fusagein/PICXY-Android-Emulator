@@ -11,6 +11,7 @@
         emulator/**                                  Android Emulator (x86_64 only, trimmed)
         tools/platform-tools/**                      adb.exe, fastboot.exe, ...
         tools/zstd.exe                               inflates the compressed system image
+        tools/aehd/**                                Android Emulator Hypervisor Driver (one-click install from Diagnostics)
         system-images/android-34/google_apis/x86_64/
             source.properties, kernel-ranchu, ramdisk.img, vendor.img, ...
             system.img.zst                            the 4 GB image, zstd-compressed
@@ -201,6 +202,27 @@ Expand-Zip $zstdZip $zstdStage
 $zstdExe = Get-ChildItem $zstdStage -Recurse -Filter 'zstd.exe' | Select-Object -First 1
 if (-not $zstdExe) { throw 'zstd.exe not found in the archive' }
 Copy-Item $zstdExe.FullName (Join-Path $out 'tools/zstd.exe') -Force
+
+# ── 4b. Android Emulator Hypervisor Driver (AEHD) ─────────────────────────
+# Google's own CPU-acceleration driver for Windows (VT-x / AMD-V without Hyper-V). Without an
+# accelerator the emulator either refuses to start (-accel on) or crawls in software TCG mode
+# (-accel off). Installed with one click from Diagnostics (it needs administrator rights).
+$aehdZip = Join-Path $cache 'aehd-windows.zip'
+$aehdSha = 'd3468debb88c706c5f45d2909d19a8db775ce9b31d9458579c705bdfc29d8a19'
+if (-not (Test-Path $aehdZip)) {
+    & curl.exe -sSL --retry 4 -o $aehdZip 'https://github.com/google/android-emulator-hypervisor-driver/releases/download/v2.2/aehd-windows_v2_2_0.zip'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the Android Emulator Hypervisor Driver' }
+}
+$aehdActual = (Get-FileHash -Path $aehdZip -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($aehdActual -ne $aehdSha) { throw "SHA-256 mismatch for aehd-windows.zip (got $aehdActual)" }
+$aehdTarget = Join-Path $out 'tools/aehd'
+$aehdStage = Join-Path $cache 'aehd-stage'
+Expand-Zip $aehdZip $aehdStage
+if (Test-Path $aehdTarget) { Remove-Item $aehdTarget -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $aehdTarget | Out-Null
+Copy-Item (Join-Path $aehdStage '*') $aehdTarget -Recurse -Force
+if (-not (Test-Path (Join-Path $aehdTarget 'silent_install.bat'))) { throw 'silent_install.bat missing from the AEHD package' }
+Write-Host ("  AEHD (Android Emulator Hypervisor Driver): {0} files" -f (Get-ChildItem $aehdTarget -File).Count)
 
 # ── 5. Android 14 system image, with the 4 GB system.img zstd-compressed ──────
 Write-Step '5/6 Android 14 system image'

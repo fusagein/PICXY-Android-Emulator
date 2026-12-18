@@ -138,6 +138,77 @@ public sealed partial class DiagnosticsPage : UserControl
         }
     }
 
+
+    /// <summary>Installs Google's Android Emulator Hypervisor Driver (AEHD) from the bundled copy.</summary>
+    private async void OnInstallAehdClick(object sender, RoutedEventArgs e)
+    {
+        if (_services is null || _busy) return;
+        var aehdDir = Path.Combine(_services.Paths.ToolsRoot, "aehd");
+        var installer = Path.Combine(aehdDir, "silent_install.bat");
+        if (!File.Exists(installer))
+        {
+            EngineLogText.Text = "The AEHD package is not present. Run the first-run repair (Settings → Repair) to restore it from the bundle.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            // The driver installs a kernel service: it always needs elevation. Start an elevated
+            // console in the AEHD folder and wait for it, so the result can be reported here.
+            EngineLogText.Text = "Installing the Android Emulator Hypervisor Driver (administrator prompt)…";
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c \"{installer}\"",
+                WorkingDirectory = aehdDir,
+                Verb = "runas",
+                UseShellExecute = true,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+            };
+            using var proc = System.Diagnostics.Process.Start(psi);
+            if (proc is not null) await proc.WaitForExitAsync();
+
+            var state = await Task.Run(() => QueryAehdState());
+            EngineLogText.Text = state is null
+                ? "The installer finished but the 'aehd' service was not found. Check that Intel VT-x / AMD-V is enabled in firmware and Hyper-V is off."
+                : $"AEHD service: {state}. Hardware acceleration is now available — restart the instance.";
+            await RefreshAsync();
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            EngineLogText.Text = "The installation was cancelled (administrator rights are required to install the AEHD driver).";
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Warn("AEHD", $"Installation failed: {ex.Message}");
+            EngineLogText.Text = "The AEHD installation failed: " + ex.Message;
+        }
+        finally { _busy = false; }
+    }
+
+    /// <summary>STATE reported by `sc query aehd` (e.g. "4  RUNNING"), or null when the service does not exist.</summary>
+    private static string? QueryAehdState()
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("sc.exe", "query aehd")
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return null;
+            var output = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(5000);
+            if (p.ExitCode != 0) return null;
+            var line = output.Split('\n').FirstOrDefault(l => l.Contains("STATE", StringComparison.OrdinalIgnoreCase));
+            return line?.Trim();
+        }
+        catch { return null; }
+    }
+
     private async void OnInstallAdbClick(object sender, RoutedEventArgs e)
     {
         if (_services is null || _busy) return;
@@ -196,11 +267,21 @@ public sealed partial class DiagnosticsPage : UserControl
         foreach (var gpu in hardware.Gpus)
             Line("GPU", gpu.Name, gpu.DedicatedMemoryBytes > 0 ? $"{gpu.DedicatedMemoryBytes / 1048576} MB reported video memory · driver {gpu.DriverVersion}" : $"driver {gpu.DriverVersion}");
         Line("Storage", $"{hardware.StorageGigabytes} GB free on the system drive");
-        Line("Hardware virtualization (WHPX)", hardware.WhpxAvailable ? "Available" : "Not available",
+        Line("CPU accelerator (WHPX)", hardware.WhpxAvailable ? "Available" : "Not available",
             hardware.WhpxAvailable
                 ? "Hardware acceleration will be used by the emulator."
-                : "Enable 'Windows Hypervisor Platform' in 'Turn Windows features on or off' and reboot, or enable VT-x/AMD-V in firmware. PICXY will not change this for you.");
+                : "WHPX is the Windows Hypervisor Platform API. It needs the optional feature 'Windows Hypervisor Platform' and an active hypervisor (Hyper-V/VBS).");
+        Line("CPU accelerator (AEHD)", hardware.AehdAvailable ? "Installed and usable" : "Not installed",
+            hardware.AehdAvailable
+                ? "Google's Android Emulator Hypervisor Driver will accelerate the emulator without Hyper-V."
+                : "Install it with 'Install acceleration driver (AEHD)' above - it works with VT-x/AMD-V and does not require Hyper-V. Requires administrator rights and a reboot.");
         Line("Hypervisor present", hardware.HypervisorPresent ? "Yes (Hyper-V / VBS active)" : "No");
+        Line("VT-x / AMD-V in firmware", hardware.VirtualizationFirmwareEnabled ? "Enabled" : "Disabled",
+            hardware.VirtualizationFirmwareEnabled
+                ? "Virtualization is switched on in the BIOS/UEFI."
+                : "Enable 'Intel Virtualization Technology' (VT-x) or 'SVM Mode' in your BIOS/UEFI setup. No accelerator can work without it.");
+        Line("Acceleration that will be used", hardware.AccelerationKind,
+            hardware.AccelerationAvailable ? "The emulator will start with hardware acceleration." : "No accelerator: the emulator cannot boot until WHPX or AEHD is available.");
 
         var recommendations = _services.Hardware.ApplyRecommendations(new Instance(), hardware);
         Line("Recommended device preset", $"{recommendations.CpuCores} cores · {recommendations.RamMegabytes} MB RAM · GPU {recommendations.GpuMode}",
@@ -222,8 +303,8 @@ public sealed partial class DiagnosticsPage : UserControl
 
         if (!_services!.Engine.IsEmulatorInstalled)
             Item("1 · Engine missing", "Click 'Install emulator engine' above. It downloads the official Android Emulator from dl.google.com and verifies its SHA-1.");
-        if (!hardware.WhpxAvailable)
-            Item("2 · Virtualization unavailable", "Without WHPX the emulator falls back to software emulation, which is far too slow for normal use. Enable the 'Windows Hypervisor Platform' optional feature or VT-x/AMD-V in BIOS. PICXY never toggles system features automatically.");
+        if (!hardware.AccelerationAvailable)
+            Item("2 · No CPU accelerator", "The Android emulator cannot boot an x86_64 image without a hardware accelerator. Step 1: enable Intel VT-x / AMD-V in firmware (BIOS) if the line above says Disabled. Step 2: click 'Install acceleration driver (AEHD)' above (administrator rights, then reboot) - or enable 'Windows Hypervisor Platform' in 'Turn Windows features on or off' and reboot.");
         if (hardware.TotalRamMegabytes < 8192)
             Item("3 · Low system memory", "8 GB or more is recommended. Use 1536–2048 MB per instance and run one device at a time.");
         if (hardware.Gpus.Count == 1 && hardware.Gpus[0].Name.Contains("Basic", StringComparison.OrdinalIgnoreCase))

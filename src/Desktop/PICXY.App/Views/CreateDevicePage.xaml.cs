@@ -175,9 +175,9 @@ public sealed partial class CreateDevicePage : UserControl
         try
         {
             var hardware = await _services.Hardware.DetectAsync();
-            AccelerationHint.Text = hardware.WhpxAvailable
-                ? "WHPX is available on this PC — keep this On for near-native speed."
-                : "WHPX is not available on this PC. Turn this Off to boot with software emulation (slow but works), or enable 'Windows Hypervisor Platform' in Windows features and reboot.";
+            AccelerationHint.Text = hardware.AccelerationAvailable
+                ? $"{hardware.AccelerationKind} is available on this PC — keep this On for near-native speed."
+                : "No CPU accelerator on this PC yet. Open Diagnostics and click 'Install acceleration driver (AEHD)', or enable 'Windows Hypervisor Platform' in Windows features and reboot. Software emulation is not a usable fallback for an x86_64 image.";
         }
         catch { /* the hint is cosmetic */ }
     }

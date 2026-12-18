@@ -95,6 +95,18 @@ public sealed class OfflineBundle
             }
             Report("ADB platform-tools ready.", 30);
 
+            // 2b. Android Emulator Hypervisor Driver (AEHD) ---------------------------------
+            // Google's CPU-acceleration driver. Copied next to the rest of the tools so the user can
+            // install it with one click from Diagnostics (installation itself needs administrator
+            // rights, which PICXY asks for explicitly at that moment).
+            var bundledAehd = Path.Combine(BundleRoot, "tools", "aehd");
+            var targetAehd = Path.Combine(_paths.ToolsRoot, "aehd");
+            if (File.Exists(Path.Combine(bundledAehd, "silent_install.bat")) && !File.Exists(Path.Combine(targetAehd, "silent_install.bat")))
+            {
+                Report("Installing the Android Emulator Hypervisor Driver files from the bundled copy…", 30);
+                await Task.Run(() => CopyDirectory(bundledAehd, targetAehd), ct).ConfigureAwait(false);
+            }
+
             // 3. System images -------------------------------------------------------------
             var bundledImages = Path.Combine(BundleRoot, "system-images");
             if (Directory.Exists(bundledImages))

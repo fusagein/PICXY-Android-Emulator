@@ -113,4 +113,24 @@ public sealed class OfflineBundleTests : IDisposable
             try { Directory.Delete(engine, recursive: true); } catch { /* best-effort */ }
         }
     }
+
+    [Fact]
+    public void Hardware_snapshot_acceleration_is_whpx_or_aehd()
+    {
+        var none = new PICXY.Core.Hardware.HardwareSnapshot();
+        Assert.False(none.AccelerationAvailable);
+        Assert.Equal("None", none.AccelerationKind);
+
+        var whpx = new PICXY.Core.Hardware.HardwareSnapshot { WhpxAvailable = true };
+        Assert.True(whpx.AccelerationAvailable);
+        Assert.Equal("WHPX", whpx.AccelerationKind);
+
+        var aehd = new PICXY.Core.Hardware.HardwareSnapshot { AehdAvailable = true };
+        Assert.True(aehd.AccelerationAvailable);
+        Assert.Equal("AEHD", aehd.AccelerationKind);
+
+        // Hyper-V active alone is NOT an accelerator: the WHPX API feature must be on.
+        var hyperOnly = new PICXY.Core.Hardware.HardwareSnapshot { HypervisorPresent = true };
+        Assert.False(hyperOnly.AccelerationAvailable);
+    }
 }

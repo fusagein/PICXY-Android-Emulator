@@ -88,7 +88,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Spacing="10">
                             <ToggleSwitch x:Name="QuickBootSwitch" Header="Quick boot (snapshots)" OnContent="On" OffContent="Off" />
-                            <ToggleSwitch x:Name="AccelerationSwitch" Header="Hardware acceleration (WHPX)" OnContent="On" OffContent="Off" />
+                            <ToggleSwitch x:Name="AccelerationSwitch" Header="Hardware acceleration (WHPX / AEHD)" OnContent="On" OffContent="Off" />
                             <TextBlock x:Name="AccelerationHint" Text="" Style="{StaticResource PicxyCaptionText}"
                                        TextWrapping="Wrap" Foreground="{StaticResource PicxyWhiteSoftBrush}" />
                             <ToggleSwitch x:Name="AudioSwitch" Header="Audio" OnContent="On" OffContent="Off" />

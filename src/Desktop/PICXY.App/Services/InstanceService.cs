@@ -194,13 +194,37 @@ public sealed class InstanceService
         if (instance.UseHardwareAcceleration)
         {
             var hardware = await _services.Hardware.DetectAsync().ConfigureAwait(false);
-            if (!hardware.WhpxAvailable)
+            if (!hardware.AccelerationAvailable)
             {
+                // Two distinct situations, two distinct fixes:
+                //  - Hyper-V / VBS is active (HypervisorPresent) but the Windows Hypervisor Platform
+                //    feature is off -> the emulator gets no WHPX and cannot start.
+                //  - no hypervisor at all and VT-x/AMD-V is off in firmware -> nothing can accelerate
+                //    until it is enabled; the bundled AEHD driver then gives the emulator an accelerator
+                //    without Hyper-V.
+                var fix = hardware.HypervisorPresent
+                    ? "Turn on 'Windows Hypervisor Platform' in 'Turn Windows features on or off' and reboot, or open Diagnostics and click 'Install acceleration driver (AEHD)'."
+                    : hardware.VirtualizationFirmwareEnabled
+                        ? "Open Diagnostics and click 'Install acceleration driver (AEHD)' - it needs administrator rights and one reboot."
+                        : "Intel VT-x / AMD-V is switched OFF in your firmware (BIOS): enable 'Intel Virtualization Technology' (VT-x) / 'SVM Mode', save and reboot. Then open Diagnostics and click 'Install acceleration driver (AEHD)'."
+                        : "Enable Intel VT-x / AMD-V ('Virtualization Technology') in your firmware (BIOS) settings first, then open Diagnostics and click 'Install acceleration driver (AEHD)'.";
                 throw new InvalidOperationException(
-                    $"'{instance.Name}' asks for hardware acceleration, but WHPX is not available on this PC. " +
-                    "Enable 'Windows Hypervisor Platform' in 'Turn Windows features on or off' and reboot, " +
-                    "or open Configure and switch Hardware acceleration off to boot in software mode (slow).");
+                    $"'{instance.Name}' asks for hardware acceleration, but this PC has no usable CPU accelerator " +
+                    $"(WHPX={hardware.WhpxAvailable}, AEHD={hardware.AehdAvailable}, hypervisor present: {(hardware.HypervisorPresent ? "yes" : "no")}). {fix} " +
+                    "Alternatively open Configure and switch 'Hardware acceleration' off to boot in software emulation (very slow).");
             }
+        }
+
+        if (!instance.UseHardwareAcceleration)
+        {
+            // TCG (-accel off) is kept only as an explicit escape hatch for exotic setups; on Windows
+            // with emulator 37.x an x86_64 API-34 image does not boot in software CPU mode (QEMU
+            // aborts), so refuse with a clear instruction instead of letting the user watch a crash.
+            throw new InvalidOperationException(
+                $"'{instance.Name}' has hardware acceleration switched off. Software CPU emulation cannot boot an " +
+                "x86_64 Android image on Windows, so the instance would only crash. Open Configure, switch 'Hardware " +
+                "acceleration' back on, and make an accelerator available (Diagnostics → 'Install acceleration driver (AEHD)', " +
+                "or enable 'Windows Hypervisor Platform').");
         }
 
         instance.Status = InstanceStatus.Starting;

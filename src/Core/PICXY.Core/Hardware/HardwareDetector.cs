@@ -23,6 +23,14 @@ public sealed record HardwareSnapshot
     public long AvailableStorageBytes { get; init; }
     public bool HypervisorPresent { get; init; }
     public bool WhpxAvailable { get; init; }
+    /// <summary>Google's Android Emulator Hypervisor Driver service (aehd) is installed and startable.</summary>
+    public bool AehdAvailable { get; init; }
+    /// <summary>Intel VT-x / AMD-V is switched on in the firmware (BIOS/UEFI).</summary>
+    public bool VirtualizationFirmwareEnabled { get; init; }
+    /// <summary>True when the emulator can run with a CPU accelerator (WHPX or AEHD).</summary>
+    public bool AccelerationAvailable => WhpxAvailable || AehdAvailable;
+    /// <summary>Human-readable accelerator name, for logs and the Diagnostics report.</summary>
+    public string AccelerationKind => WhpxAvailable ? "WHPX" : AehdAvailable ? "AEHD" : "None";
     public bool IsWindows11 { get; init; }
     public DateTimeOffset CapturedUtc { get; init; } = DateTimeOffset.UtcNow;
 
@@ -138,8 +146,10 @@ public sealed class HardwareDetector : IHardwareAdvisor
         var gpus = DetectGpus();
         var storage = DetectFreeStorage();
         var (hypervisor, whpx) = DetectVirtualization();
+        var aehd = ProbeAehdDriver();
+        var firmwareVt = DetectFirmwareVirtualization();
 
-        _logger.Info("Hardware", $"Detected {osDescription} (build {build}), {cpu.Model} ({cpu.LogicalCores} cores), {totalRam / 1024 / 1024} MB RAM, {gpus.Count} GPU(s), WHPX={whpx}, HypervisorPresent={hypervisor}");
+        _logger.Info("Hardware", $"Detected {osDescription} (build {build}), {cpu.Model} ({cpu.LogicalCores} cores), {totalRam / 1024 / 1024} MB RAM, {gpus.Count} GPU(s), WHPX={whpx}, AEHD={aehd}, HypervisorPresent={hypervisor}, VirtualizationFirmwareEnabled={firmwareVt}");
 
         return new HardwareSnapshot
         {
@@ -151,6 +161,8 @@ public sealed class HardwareDetector : IHardwareAdvisor
             AvailableStorageBytes = storage,
             HypervisorPresent = hypervisor,
             WhpxAvailable = whpx,
+            AehdAvailable = aehd,
+            VirtualizationFirmwareEnabled = firmwareVt,
             IsWindows11 = isWin11
         };
     }
@@ -237,12 +249,13 @@ public sealed class HardwareDetector : IHardwareAdvisor
         bool hypervisor = false;
         bool whpx = false;
 
-        // HypervisorPresent: documented Win32_ComputerSystem property (true when Hyper-V/WHPX/VBS active).
-        var hypers = RunCim("Win32_ComputerSystem", "HypervisorPresent", "Win32_Processor", "VirtualizationFirmwareEnabled", "VMMonitorModeExtensions", "SecondLevelAddressTranslationExtensions");
-        foreach (var v in hypers ?? [])
-        {
+        // HypervisorPresent: documented Win32_ComputerSystem property (true when Hyper-V/WHPX/VBS
+        // is running). Queried on its own: the old code flattened every boolean from both
+        // Win32_ComputerSystem and Win32_Processor into this one flag, so an enabled VT-x in firmware
+        // (VirtualizationFirmwareEnabled=True) was mis-reported as "hypervisor present".
+        var hyperValue = RunCim("Win32_ComputerSystem", "HypervisorPresent");
+        foreach (var v in hyperValue ?? [])
             if (bool.TryParse(v, out var b)) hypervisor |= b;
-        }
 
         // The Windows Hypervisor Platform optional feature (needed by the Android Emulator when Hyper-V is active).
         // 1. The real API probe: no elevation, no PowerShell, no guessing.
@@ -261,14 +274,43 @@ public sealed class HardwareDetector : IHardwareAdvisor
         }
         if (!whpx && WhpxFeatureFilePresent()) whpx = true;
 
-        // If the feature is enabled but no hypervisor is running the API will still report availability at runtime.
-        if (!whpx && hypervisor)
-        {
-            // VBS / Hyper-V running usually implies the hypervisor platform is present.
-            whpx = true;
-        }
+        // NOTE: an active Hyper-V/VBS hypervisor (HypervisorPresent) does NOT imply that the
+        // "Windows Hypervisor Platform" API is enabled - the API probe above is the only reliable
+        // answer. Treating HypervisorPresent as WHPX produced false positives.
 
         return (hypervisor, whpx);
+    }
+
+    /// <summary>
+    /// True when Google's Android Emulator Hypervisor Driver (AEHD) service is registered and not
+    /// disabled. AEHD is the accelerator that works without Hyper-V/WHPX: the emulator loads it
+    /// directly (it needs VT-x/AMD-V enabled in firmware).
+    /// </summary>
+    private static bool ProbeAehdDriver()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\aehd");
+            if (key is null) return false;
+            var start = key.GetValue("Start");
+            // 4 = disabled, 2 = boot, 1 = system, 3 = demand, 0 = boot-start
+            if (start is int s && s == 4) return false;
+            return key.GetValue("ImagePath") is string image && !string.IsNullOrWhiteSpace(image);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Intel VT-x / AMD-V enabled in firmware (BIOS/UEFI), read from CIM.</summary>
+    private static bool DetectFirmwareVirtualization()
+    {
+        try
+        {
+            var values = RunCim("Win32_Processor", "VirtualizationFirmwareEnabled");
+            foreach (var v in values ?? [])
+                if (bool.TryParse(v, out var b) && b) return true;
+        }
+        catch { /* optional data */ }
+        return false;
     }
 
     private static List<string>? RunCim(params string[] values)
@@ -336,7 +378,10 @@ public sealed class HardwareDetector : IHardwareAdvisor
 
         instance.CpuCores = recommendedCores;
         instance.RamMegabytes = recommendedRam;
-        instance.UseHardwareAcceleration = hardware.WhpxAvailable || hardware.HypervisorPresent;
+        // Hardware acceleration is usable when WHPX or AEHD is present. TCG (software CPU) is not a
+        // working fallback for an x86_64 image on Windows: the emulator crashes instead of booting,
+        // so the switch stays on in every case and the UI explains which accelerator to enable.
+        instance.UseHardwareAcceleration = true;
 
         var gpu = hardware.PrimaryGpu;
         instance.GpuMode = gpu is null || !gpu.SupportsDirectX12 ? GpuMode.SwiftShader

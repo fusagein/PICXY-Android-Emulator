@@ -77,6 +77,16 @@ if (Test-Path $engineLib) {
     Write-Host ("Update archive: bundling the emulator runtime lib patch ({0} files)" -f (Get-ChildItem $libTarget -Recurse -File).Count)
 }
 
+# The AEHD accelerator package is tiny (176 KB) and new in this version: include it so an update
+# also delivers the one-click accelerator install to existing installations.
+$engineAehd = Join-Path $appDir 'app/engine/tools/aehd'
+if (Test-Path $engineAehd) {
+    $aehdTarget = Join-Path $updateRoot 'app/engine/tools/aehd'
+    New-Item -ItemType Directory -Force -Path $aehdTarget | Out-Null
+    Copy-Item -Path (Join-Path $engineAehd '*') -Destination $aehdTarget -Recurse -Force
+    Write-Host ("Update archive: bundling the AEHD accelerator package ({0} files)" -f (Get-ChildItem $aehdTarget -Recurse -File).Count)
+}
+
 $updateZip = Join-Path $outDir "PICXY-Android-Emulator-update-win-x64-v$Version.zip"
 if (Test-Path $updateZip) { Remove-Item $updateZip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

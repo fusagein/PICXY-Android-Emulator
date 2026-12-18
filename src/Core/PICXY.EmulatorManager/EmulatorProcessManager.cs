@@ -52,6 +52,15 @@ public sealed class EmulatorProcessManager : IDisposable
     /// <summary>Folder the emulator reads AVD definitions from (the same one AvdConfigWriter writes to).</summary>
     public string AvdHome => _avdHome;
 
+    /// <summary>Last meaningful captured output lines, appended to exit log lines for diagnosis.</summary>
+    private string TailHint(Guid instanceId)
+    {
+        if (!_output.TryGetValue(instanceId, out var list)) return string.Empty;
+        List<string> tail;
+        lock (list) { tail = list.Reverse().Where(l => !string.IsNullOrWhiteSpace(l)).Take(3).ToList(); }
+        return tail.Count == 0 ? string.Empty : " Output: " + string.Join(" | ", tail);
+    }
+
     public bool IsRunning(Guid instanceId) => _running.ContainsKey(instanceId);
     public int RunningCount => _running.Count;
 
@@ -67,15 +76,17 @@ public sealed class EmulatorProcessManager : IDisposable
             "-no-boot-anim",
             "-netdelay", "none",
             "-netspeed", "full",
+            // GPU renderer names changed in emulator 37.x: "swiftshader_indirect" / "angle_indirect"
+            // are no longer valid values (-help-gpu lists auto|host|software|lavapipe|swiftshader|swangle).
+            // Passing a retired value makes the emulator silently fall back to "auto", which then picks the
+            // host GPU - and on a host without a usable GPU (or without WHPX) that renderer crashes.
             "-gpu", instance.GpuMode switch
             {
-                // Software CPU emulation (no WHPX) runs on a machine that usually has no usable
-                // host GPU either; forcing host/angle there crashes the renderer, so use SwiftShader.
-                GpuMode.Host => instance.UseHardwareAcceleration ? "host" : "swiftshader_indirect",
-                GpuMode.AngleIndirect => instance.UseHardwareAcceleration ? "angle_indirect" : "swiftshader_indirect",
-                GpuMode.AngleD3D11 => instance.UseHardwareAcceleration ? "angle_indirect" : "swiftshader_indirect",
-                GpuMode.SwiftShader => "swiftshader_indirect",
-                _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader_indirect"
+                GpuMode.Host => instance.UseHardwareAcceleration ? "host" : "swiftshader",
+                GpuMode.AngleIndirect => instance.UseHardwareAcceleration ? "angle_indirect" : "swangle",
+                GpuMode.AngleD3D11 => instance.UseHardwareAcceleration ? "angle_indirect" : "swangle",
+                GpuMode.SwiftShader => "swiftshader",
+                _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader"
             }
         };
 
@@ -194,31 +205,30 @@ public sealed class EmulatorProcessManager : IDisposable
             process.ErrorDataReceived += (_, e) => HandleOutput(instance.Id, e.Data);
             process.Exited += (_, _) => HandleExit(entry);
 
-            // Drain stdout/stderr concurrently so the child never blocks on a full pipe.
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
-                        HandleOutput(instance.Id, line);
-                }
-                catch { /* process closed */ }
-            }, ct);
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
-                        HandleOutput(instance.Id, line);
-                }
-                catch { /* process closed */ }
-            }, ct);
+            // The per-instance output buffer must exist BEFORE the process starts: emulator.exe
+            // writes its banner and any FATAL reason to stderr within milliseconds.
+            _output[instance.Id] = new LinkedList<string>();
 
             if (!process.Start())
                 return new EmulatorLaunchResult(false, null, commandLine, "The operating system refused to start the emulator process.");
 
+            // Start the asynchronous readers AFTER the process exists. Calling
+            // StandardOutput.ReadLineAsync() before Start() throws InvalidOperationException
+            // ("StandardOut has not been redirected or the process hasn't started yet"), which the
+            // old catch block swallowed silently - so NO emulator output was ever captured and every
+            // failed start was undiagnosable. Use the event-based readers (BeginOutputReadLine) plus
+            // the DataReceived handlers registered above; they must be started after Start().
+            try
+            {
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Emulator", $"Could not attach to the emulator output stream: {ex.Message}");
+            }
+
             _running[instance.Id] = entry;
-            _output[instance.Id] = new LinkedList<string>();
             _logger.Info("Emulator", $"Started instance {instance.Name} ({instance.Id:N}) pid={process.Id}: {commandLine}");
             return new EmulatorLaunchResult(true, process.Id, commandLine, null);
         }
@@ -278,6 +288,16 @@ public sealed class EmulatorProcessManager : IDisposable
                 while (list.Count > 400) list.RemoveFirst();
             }
         }
+        // Emulator banners, FATALs and errors are the ones that explain a failed start: write them at
+        // INFO so they end up in app.log (the log file only carries INFO and above).
+        if (line.Contains("FATAL", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("ERROR", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("emulator:", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("PANIC", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("Failed", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.Info("EmulatorOutput", line.Trim());
+        }
         OutputReceived?.Invoke(instanceId, line);
     }
 
@@ -291,7 +311,7 @@ public sealed class EmulatorProcessManager : IDisposable
         {
             lock (list) { last = list.Last?.Value ?? string.Empty; }
         }
-        _logger.Info("Emulator", $"Instance {entry.Instance.Name} exited (code={(code?.ToString() ?? "n/a")}, stopRequested={entry.StopRequested}).");
+        _logger.Info("Emulator", $"Instance {entry.Instance.Name} exited (code={(code?.ToString() ?? "n/a")}, stopRequested={entry.StopRequested}).{TailHint(entry.Instance.Id)}");
         ProcessExited?.Invoke(new EmulatorExitInfo(entry.Instance.Id, entry.StopRequested ? null : code, DateTimeOffset.UtcNow, last));
         entry.Process.Dispose();
     }

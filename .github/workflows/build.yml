@@ -123,8 +123,8 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           path: artifacts/offline-cache
-          key: picxy-offline-cache-${{ hashFiles('build/scripts/fetch-offline-engine.ps1') }}
-          restore-keys: picxy-offline-cache-
+          key: picxy-offline-cache-v2-${{ hashFiles('build/scripts/fetch-offline-engine.ps1') }}
+          restore-keys: picxy-offline-cache-v2-
 
       - name: Prepare the offline Android engine bundle
         if: github.event_name != 'pull_request'
@@ -226,6 +226,9 @@ jobs:
               "$engine/emulator/qemu/windows-x86_64/qemu-system-x86_64.exe",
               "$engine/tools/platform-tools/adb.exe",
               "$engine/tools/zstd.exe",
+              "$engine/tools/aehd/silent_install.bat",
+              "$engine/tools/aehd/aehd.Inf",
+              "$engine/tools/aehd/aehd.Sys",
               "$engine/system-images/android-34/google_apis/x86_64/system.img.zst",
               "$engine/system-images/android-34/google_apis/x86_64/ramdisk.img",
               "$engine/system-images/android-34/google_apis/x86_64/kernel-ranchu"
@@ -256,11 +259,15 @@ jobs:
           $u.Dispose()
           $uRoots = $uNames | ForEach-Object { ($_ -split '/')[0] } | Sort-Object -Unique
           if (($uRoots -join '|') -ne 'PICXY') { throw "Update zip must contain exactly one top-level folder named PICXY (got: $($uRoots -join ', '))" }
-          # Only the tiny runtime lib patch is allowed under app/engine; nothing else from the engine.
+          # Only the tiny runtime lib patch and the 176 KB AEHD accelerator package are allowed under
+          # app/engine; nothing else from the 1.7 GB engine may appear in the update zip.
           $engineEntries = @($uNames | Where-Object { $_ -like 'PICXY/app/engine/*' })
-          $unexpected = @($engineEntries | Where-Object { $_ -notlike 'PICXY/app/engine/emulator/lib/*' })
-          if ($unexpected.Count -gt 0) { throw "Update zip must not carry the engine, only the runtime lib patch (found: $($unexpected[0]))" }
+          $unexpected = @($engineEntries | Where-Object {
+              ($_ -notlike 'PICXY/app/engine/emulator/lib/*') -and ($_ -notlike 'PICXY/app/engine/tools/aehd/*')
+          })
+          if ($unexpected.Count -gt 0) { throw "Update zip must not carry the engine, only the runtime lib patch and the AEHD package (found: $($unexpected[0]))" }
           if (-not ($uNames -contains 'PICXY/app/engine/emulator/lib/pc-bios/bios-256k.bin')) { throw 'Update zip is missing the emulator runtime lib patch (pc-bios)' }
+          if (-not ($uNames -contains 'PICXY/app/engine/tools/aehd/silent_install.bat')) { throw 'Update zip is missing the AEHD accelerator package' }
           Write-Host ("Update zip engine patch entries: " + $engineEntries.Count)
           if (-not ($uNames -contains 'PICXY/app/PICXY.Emulator.dll')) { throw 'Update zip is missing the application binaries' }
           if (-not ($uNames -contains 'PICXY/PICXY.exe')) { throw 'Update zip is missing the launcher' }

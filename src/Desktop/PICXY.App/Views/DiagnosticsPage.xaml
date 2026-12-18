@@ -29,6 +29,7 @@
                         <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="8">
                             <Button x:Name="InstallEngineButton" Content="Install emulator engine" Style="{StaticResource PicxyPrimaryButtonStyle}" Click="OnInstallEngineClick" />
                             <Button x:Name="InstallAdbButton" Content="Install ADB platform-tools" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnInstallAdbClick" />
+                            <Button x:Name="InstallAehdButton" Content="Install acceleration driver (AEHD)" Style="{StaticResource PicxySecondaryButtonStyle}" Click="OnInstallAehdClick" />
                         </StackPanel>
                     </Grid>
 

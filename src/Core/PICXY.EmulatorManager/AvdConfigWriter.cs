@@ -60,13 +60,15 @@ public sealed class AvdConfigWriter
     {
         var imageSysDir = string.Join('/', version.SystemImagePackage.Split(';').Skip(1).Prepend("system-images")) + "/";
         var isTablet = DeviceProfileCatalog.Find(instance.DeviceProfileId)?.IsTablet == true;
+        // Emulator 37.x renamed the GPU modes: swiftshader_indirect/angle_indirect are gone, the
+        // valid set is auto|host|software|lavapipe|swiftshader|swangle.
         var gpuMode = instance.GpuMode switch
         {
-            GpuMode.Host => "host",
-            GpuMode.AngleIndirect => "angle_indirect",
-            GpuMode.AngleD3D11 => "angle_indirect",
-            GpuMode.SwiftShader => "swiftshader_indirect",
-            _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader_indirect"
+            GpuMode.Host => instance.UseHardwareAcceleration ? "host" : "swiftshader",
+            GpuMode.AngleIndirect => instance.UseHardwareAcceleration ? "angle_indirect" : "swangle",
+            GpuMode.AngleD3D11 => instance.UseHardwareAcceleration ? "angle_indirect" : "swangle",
+            GpuMode.SwiftShader => "swiftshader",
+            _ => instance.UseHardwareAcceleration ? "auto" : "swiftshader"
         };
         var fastBoot = instance.QuickBoot;
         var ci = CultureInfo.InvariantCulture;
