@@ -7,6 +7,9 @@
     <RootNamespace>PICXY.App</RootNamespace>
     <AssemblyName>PICXY.Emulator</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Brand icon (the PICXY phone+gear mark). Embedded in PICXY.Emulator.exe so Explorer, the
+         taskbar, the Installer shortcut and the window all show it. -->
+    <ApplicationIcon>..\..\..\assets\branding\picxy.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
@@ -47,6 +50,8 @@
 
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
+    <!-- Copied next to the app so AppWindow.SetIcon can load it at runtime (window + taskbar icon). -->
+    <Content Include="..\..\..\assets\branding\picxy.ico" Link="Assets\picxy.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

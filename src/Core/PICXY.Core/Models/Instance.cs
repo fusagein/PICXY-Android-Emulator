@@ -43,6 +43,8 @@ public sealed class Instance
 
     // Graphics / audio
     public GpuMode GpuMode { get; set; } = GpuMode.Auto;
+    /// <summary>Identity the device presents to Android (Settings → About device): google | xiaomi | samsung.</summary>
+    public string DeviceIdentityId { get; set; } = "google";
     public int FpsLimit { get; set; } = 60;
     public bool EnableVsync { get; set; } = true;
     public bool EnableAudio { get; set; } = true;

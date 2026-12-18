@@ -445,6 +445,10 @@ public sealed class InstanceService
                             else _services.Logger.Debug("GuestTuner", message);
                         });
                         await tuner.ApplyAsync(serial).ConfigureAwait(false);
+                        if (_services.Settings.RemoveBloatwareOnBoot)
+                            await tuner.RemoveBloatwareAsync(serial).ConfigureAwait(false);
+                        if (_services.Settings.EnrollFingerprintOnBoot)
+                            await tuner.EnrollFingerprintAsync(serial).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {

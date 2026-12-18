@@ -260,6 +260,46 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4m. Design parity, device identity, bloatware, APK + shared folder on the rail (alpha.47)
+
+The user's report after alpha.46, with four screenshots (the stock **Extended Controls** window, the
+stock vertical **toolbar**, the requested **app icon**, and Android's *About emulated device* screen
+showing `sdk_gphone64_x86_64`):
+
+1. every emulator-side surface must use the client design (images 1 and 2);
+2. use image 3 as the application icon;
+3. direct APK install from the emulator's right-hand menu;
+4. a device fingerprint like the latest Xiaomi / Samsung phones, not the stock emulator one;
+5. a shared folder, with its icon on the right-hand rail;
+6. the host keyboard must type into Android fields ("I click a field and cannot type with the
+   system keyboard; I have to use the on-screen keyboard");
+7. Android de-bloated: remove Maps, YouTube Music, Digital Wellbeing, Emergency completely;
+8. real full screen / maximise / minimise for the emulator.
+
+### What was built
+
+| Ask | Implementation |
+| :--- | :--- |
+| Emulator-side menus in client design | `MainWindow.EmulatorRail.cs` + `EmulatorRailHost` column in `MainWindow.xaml`: a PICXY rail (40×40 `PicxyRailButtonStyle` glyph buttons on the sidebar surface) that appears while a device is running — power, volume ±, focus, maximise, minimise, full screen (F11), screenshot, rotate L/R, install APK, shared folder, back/home/recents, **Device controls** and **Emulator settings**. `Views/EmulatorExtendedPanel.cs` is the client-design replacement for Extended Controls: Displays (wm size/density), Battery, Location (geo fix), Fingerprint (touch/remove 1 + dumpsys), Virtual sensors, Snapshots (list/save/load), Phone (gsm call/cancel), logcat — all PICXY cards with a mono result console. Sections the console cannot drive are labelled *Not available* instead of fake buttons. |
+| App icon = image 3 | The PNG was converted (background knocked out, 512×512) to `assets/branding/picxy-logo.png`, `picxy-mark-on-dark.png` and a 7-image `picxy.ico` (16…256). `PICXY.App.csproj` now sets `<ApplicationIcon>` (EXE/taskbar/Explorer) and copies the icon to `Assets\picxy.ico`; `MainWindow` calls `AppWindow.SetIcon`. The WiX installer already used the same path. |
+| APK install on the rail | Rail button *Install APK…* → `FileOpenPicker` (multi-select `.apk`) → `AdbClient.InstallApkAsync` per file with per-file result in the status bar. |
+| Fingerprint like a real phone | `GuestTuner.EnrollFingerprintAsync`: `locksettings set-pin 1234` → `am start -a android.settings.FINGERPRINT_ENROLL` → PIN entry → four `adb emu finger touch 1` / `remove` pairs → `dumpsys fingerprint` verification. Default on (Settings → Performance → *Enroll a fingerprint on boot*). |
+| Device identity (Xiaomi / Samsung) | `Instance.DeviceIdentityId` + `AndroidCatalog.DeviceIdentityPresets` (Google Pixel 8, Xiaomi 14 `23127PN0CC`, Galaxy S24 `SM-S921B`); `EmulatorProcessManager` passes `-prop ro.product.model/brand/manufacturer=…`, which is the `ro.product.*` family the boot-property service accepts and Settings → About device reads. Create Device gets an identity picker. **Honest limit:** the bundled image's own `build.prop` partitions keep `sdk_gphone64_x86_64`; a *complete* identity change needs a remounted/writable system + overlayfs, which is not something a shipped flag can do. |
+| Shared folder | Rail button *Shared folder…* → `FolderPicker` → `adb shell mkdir -p /sdcard/PICXY/<name>` → `adb push` → `cmd media scan` so Files/Gallery see the content. |
+| Host keyboard typing | Three causes addressed: `hw.keyboard=yes` was already written but `hw.keyboard.charmap=qwerty2` and `hw.keyboard.lid=no` were missing; the emulator's `advancedFeatures.ini` ships `QtRawKeyboardInput = off` so PICXY now passes `-feature KeycodeForwarding`; and Android keeps the soft IME open with a hardware keyboard unless `settings put secure show_ime_with_hard_keyboard 0` — `GuestTuner` now sets it. Also `stay_on_while_plugged_in=3` so the lock screen stays out of the way. |
+| De-bloat | `GuestTuner.RemoveBloatwareAsync`: `pm uninstall --user 0` for `com.google.android.apps.maps`, `com.google.android.apps.youtube.music`, `com.google.android.apps.wellbeing`, `com.android.emergency`, `com.google.android.videos`, guarded by `pm path` so a package absent from the image is skipped. Default on (Settings → Performance → *Remove Android bloatware on boot*). |
+| Full screen / maximise / minimise | Rail buttons: `ShowWindow(SW_MAXIMIZE)`, `ShowWindow(SW_MINIMIZE)`, and full screen by posting F11 to the emulator window (the emulator binds F11 to its own fullscreen toggle; there is no command-line flag for it). |
+
+### Limits, stated plainly
+* Android's de-bloat is `--user 0`: it removes the apps from the launcher, from background
+  processes and from the boot package scan, but the APKs remain in the read-only system image, so a
+  factory reset brings them back. True removal requires editing the system image.
+* Fingerprint enrolment is UI-driven; the automated wizard walk can miss a consent screen on a
+  layout change. It verifies with `dumpsys fingerprint` and logs the outcome; the Fingerprint
+  section of *Emulator settings* offers manual touch/remove and a count check.
+* The stock Qt toolbar is still visible next to the guest window (no flag exists to hide it); the
+  PICXY rail and panels are the supported replacement, not a pixel-level removal.
+
 ## 4l. One Android, and emulator-class speed (alpha.46)
 
 alpha.45 boots: the window shows Android. The user's report after that was *"خیلی مشکل پرفورمنس داره

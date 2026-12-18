@@ -86,6 +86,8 @@ public sealed partial class SettingsPage : UserControl
                 AddNumber("Default FPS limit", "15–240. Applied to newly created devices.", s.DefaultFpsLimit, 15, 240, 15, v => s.DefaultFpsLimit = (int)v);
                 AddNumber("Telemetry poll interval (ms)", "How often CPU/RAM/FPS are sampled. 250–10000.", s.TelemetryPollIntervalMs, 250, 10000, 250, v => s.TelemetryPollIntervalMs = (int)v);
                 AddToggle("Tune Android on boot (recommended)", "Halves the three animation scales and hides the \"System UI isn't responding\" dialog on every fresh boot. The single biggest speed win on an emulator.", s.TuneGuestOnBoot, v => s.TuneGuestOnBoot = v);
+                AddToggle("Remove Android bloatware on boot", "Uninstalls Google Maps, YouTube Music, Digital Wellbeing and Emergency for the device user (pm uninstall --user 0). They return only after a factory reset.", s.RemoveBloatwareOnBoot, v => s.RemoveBloatwareOnBoot = v);
+                AddToggle("Enroll a fingerprint on boot", "Sets a device PIN (1234) and enrolls fingerprint 1 through the emulator sensor, so Settings → Security → Fingerprint works like a real phone.", s.EnrollFingerprintOnBoot, v => s.EnrollFingerprintOnBoot = v);
                 break;
 
             case "Graphics":

@@ -220,6 +220,23 @@
     </Style>
 
     <!-- ═══════════════ Status pill ═══════════════ -->
+    <!-- ═══════════════ Emulator rail button ═══════════════ -->
+    <!-- Square icon button for the vertical emulator rail: PICXY card surface, hairline border,
+         pressed/hover tint. One per emulator action (power, volume, rotate, APK, shared folder…). -->
+    <Style x:Key="PicxyRailButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="40" />
+        <Setter Property="Height" Value="40" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="CornerRadius" Value="{StaticResource PicxyRadiusMd}" />
+        <Setter Property="Background" Value="{StaticResource PicxyInnerBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PicxyWhiteSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource PicxyHairlineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
     <Style x:Key="PicxyPillStyle" TargetType="Border">
         <Setter Property="CornerRadius" Value="4" />
         <Setter Property="Padding" Value="8,2" />

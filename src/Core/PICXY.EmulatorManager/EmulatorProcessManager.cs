@@ -120,6 +120,20 @@ public sealed class EmulatorProcessManager : IDisposable
         args.Add("-memory"); args.Add(instance.RamMegabytes.ToString());
         args.Add("-cores"); args.Add(instance.CpuCores.ToString());
 
+        // Device identity: the emulator's -prop sets boot-time system properties. Only the
+        // ro.product.* family is accepted for "-prop qemu_prop" and it is exactly what
+        // Settings → About device (and Build.MODEL / Build.BRAND / Build.MANUFACTURER) reads. The
+        // image's own sdk_gphone64_x86_64 identity stays in the other build.prop partitions, so
+        // this is presentation only — a real Play-certified fingerprint cannot be faked by flags.
+        var identity = AndroidCatalog.DeviceIdentityPresets
+            .FirstOrDefault(p => string.Equals(p.Id, instance.DeviceIdentityId, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrEmpty(identity.Id))
+        {
+            args.Add("-prop"); args.Add($"ro.product.model={identity.Model}");
+            args.Add("-prop"); args.Add($"ro.product.brand={identity.Brand}");
+            args.Add("-prop"); args.Add($"ro.product.manufacturer={identity.Manufacturer}");
+        }
+
         // Fixed console/ADB port per instance: console = AdbPort - 1 (5554), ADB = AdbPort (5555).
         // This makes the adb serial (emulator-5554) deterministic for every PCIXY instance.
         args.Add("-port"); args.Add((instance.AdbPort - 1).ToString());
@@ -178,6 +192,14 @@ public sealed class EmulatorProcessManager : IDisposable
             args.Add("-feature");
             args.Add("-Wifi");
         }
+
+        // Hardware keyboard forwarding. advancedFeatures.ini ships "QtRawKeyboardInput = off", which
+        // sends key events through the legacy path; with a virtio-input guest (Android 14) the
+        // reliable path is keycode forwarding. Both are forced on so the Windows keyboard types into
+        // Android fields, and "show_ime_with_hard_keyboard 0" (GuestTuner) keeps the soft IME from
+        // covering the screen while it does.
+        args.Add("-feature");
+        args.Add("KeycodeForwarding");
 
         // Note: FPS limiting is enforced guest-side by the display refresh rate configured in the AVD
         // config and host-side by the renderer's vsync; the emulator has no dedicated fps flag.

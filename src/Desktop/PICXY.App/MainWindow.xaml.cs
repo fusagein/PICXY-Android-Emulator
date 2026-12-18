@@ -35,9 +35,19 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "PICXY Android Emulator";
+        // Window title bar icon (AppWindow.SetIcon above sets the taskbar/alt-tab icon as well).
         ExtendsContentIntoTitleBar = false;
 
+        // Window + taskbar icon from the packaged brand mark (Assets\picxy.ico, copied by the csproj).
+        try
+        {
+            var icon = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "picxy.ico");
+            if (System.IO.File.Exists(icon)) AppWindow.SetIcon(icon);
+        }
+        catch { /* icon is cosmetic */ }
+
         BuildNavigation();
+        BuildEmulatorRail();
 
         // Timers: a lightweight 1 s clock for the status bar and engine indicator.
         _clockTimer = DispatcherQueue.CreateTimer();
@@ -153,6 +163,11 @@ public sealed partial class MainWindow : Window
 
     private void RefreshShellIndicators()
     {
+        // Emulator rail: visible only while a device is actually running.
+        var railTarget = RailTarget;
+        EmulatorRailHost.Visibility = railTarget is null ? Visibility.Collapsed : Visibility.Visible;
+        RefreshEmulatorRail();
+
         var running = _services.Instances.RunningCount;
         var total = _services.Instances.Instances.Count;
         RunningBadgeText.Text = $"{running} running · {total} total";

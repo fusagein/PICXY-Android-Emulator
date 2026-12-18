@@ -122,6 +122,8 @@ public sealed class AvdConfigWriter
         Line("hw.gpu.mode", gpuMode);
         Line("hw.initialOrientation", isTablet ? "Landscape" : "Portrait");
         Line("hw.keyboard", "yes");
+        Line("hw.keyboard.lid", "no");
+        Line("hw.keyboard.charmap", "qwerty2");
         Line("hw.lcd.density", I(instance.Dpi));
         Line("hw.lcd.height", I(instance.Height));
         Line("hw.lcd.width", I(instance.Width));

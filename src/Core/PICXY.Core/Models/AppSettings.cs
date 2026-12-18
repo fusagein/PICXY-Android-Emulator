@@ -24,6 +24,12 @@ public sealed class AppSettings
     /// <summary>When true (default), PICXY halves the Android animation scales and hides ANR dialogs on
     /// every freshly booted device — the largest single win for perceived speed on an emulator.</summary>
     public bool TuneGuestOnBoot { get; set; } = true;
+    /// <summary>Uninstall the google_apis bloatware (Maps, YouTube Music, Digital Wellbeing,
+    /// Emergency) for the device user on every boot. Default on.</summary>
+    public bool RemoveBloatwareOnBoot { get; set; } = true;
+    /// <summary>Set a device PIN and enroll fingerprint id 1 through the emulator sensor, so
+    /// Settings → Security offers a real Fingerprint entry. Default on.</summary>
+    public bool EnrollFingerprintOnBoot { get; set; } = true;
 
     // Graphics
     public GpuMode DefaultGpuMode { get; set; } = GpuMode.Auto;

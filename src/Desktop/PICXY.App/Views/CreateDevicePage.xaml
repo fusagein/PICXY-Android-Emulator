@@ -32,7 +32,8 @@
                                        TextWrapping="Wrap" Foreground="{StaticResource PicxyWhiteSoftBrush}" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Spacing="6">
-                            <TextBlock Text="Device profile" Style="{StaticResource PicxyCaptionText}" />
+                            <TextBlock Text="Device profile · identity" Style="{StaticResource PicxyCaptionText}" />
+                            <ComboBox x:Name="IdentityBox" Style="{StaticResource PicxyComboBoxStyle}" />
                             <ComboBox x:Name="ProfileBox" Style="{StaticResource PicxyComboBoxStyle}" SelectionChanged="OnProfileChanged" />
                         </StackPanel>
                     </Grid>

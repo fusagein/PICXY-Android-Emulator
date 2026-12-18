@@ -295,81 +295,73 @@ jobs:
             ## PICXY Android Emulator — v0.1.0-alpha.${{ github.run_number }}
 
             Native Windows Android emulator (WinUI 3 + .NET 10 + C++20 + Rust + Android Emulator/QEMU + WHPX / AEHD).
+            One Android release: **Android 14 (API 34, Google APIs, x86_64)**, bundled offline.
 
-            ### What is in this build
-            - WinUI 3 desktop app: Dashboard, My Devices, Create Device, App Manager, Game Controls,
-              Performance, Multi-Instance, Settings, Diagnostics (100% native XAML — no Electron/WebView2).
-            - Offline engine: the official Android Emulator, ADB platform-tools and the Android 14 system
-              image are bundled inside the app, so the first device boots without any download.
-            - **One Android release only: Android 14 (API 34, Google APIs, x86_64).**
-            - Instance lifecycle: create, start, stop, restart, clone, rename, delete, export/import.
-            - ADB integration: package listing, APK install (incl. drag-and-drop), launch, uninstall, screenshots.
-            - Real telemetry: CPU/RAM per emulator process, FPS/frame time from SurfaceFlinger, storage usage.
-            - Native companion tools: picxy-telemetry (named-pipe IPC), picxy-system, picxy-monitor, picxy-security.
-            - 64 unit tests (.NET) + Rust NIST SHA-256 vectors + C++ IPC protocol tests.
+            ### 1. The emulator's menus now look like PICXY
+            The emulator's own Qt toolbar and Extended Controls window cannot be hidden or restyled
+            (emulator 37.4.4 has no flag for it). PICXY therefore grew its own surfaces, built from the
+            app's design tokens:
 
-            ### 1. Android 14 is the only Android now
-            The version picker is gone. Every device is Android 14 (API 34, Google APIs, x86_64), the
-            image that ships inside the offline bundle — no "image not installed" dead ends, no 1.6 GB
-            downloads, no unsupported combinations. Devices created by an older build that still point at
-            Android 13/15/16 are moved to the bundled image automatically on Start. Diagnostics shows a
-            single "Android 14 · API 34 · x86_64" row with a *Repair from bundle* button instead of four
-            per-version download buttons.
+            - **Emulator rail** — a slim column that appears at the right edge of the PICXY window while
+              a device is running (40×40 glyph buttons on the sidebar surface, tooltips on hover):
+              Power · Volume up · Volume down · Bring to front · Maximise · Minimise · Full screen ·
+              Screenshot · Rotate left · Rotate right · **Install APK** · **Shared folder** · Back ·
+              Home · Recents · **Device controls** · **Emulator settings**.
+            - **Emulator settings** — the client-design replacement for Extended Controls: Displays
+              (resolution/density, applied with `wm size`/`wm density`, no reboot), Battery, Location
+              (`geo fix`), Fingerprint (touch/remove + enrolment check), Virtual sensors, Snapshots
+              (list/save/load), Phone (`gsm call`/`cancel`), logcat — each a PICXY card and a mono
+              result console. Anything the console cannot drive says *Not available* instead of being a
+              dead button.
+            - **Device controls** — Back/Home/Recents/Power/Volume/Rotate/Screenshot.
 
-            ### 2. Performance: what was actually slow, and what changed
-            The emulator was sized for a 2010 netbook and the app itself was competing with it:
+            ### 2. App icon
+            The icon you sent is now the application icon: `PICXY.Emulator.exe`, the taskbar, the
+            window title bar and the installer shortcut all use it (16–256 px `.ico` generated from the
+            PNG, background knocked out so it sits on any taskbar colour).
 
-            - **vCPUs: 3 → 4 on this class of CPU.** `HardwareDetector` reserved a whole core on any
-              CPU with ≤ 4 threads, so an i3-9100F (4 threads) ran the guest on 3 vCPUs — a flat 25 %
-              throughput loss before Android even started. It now uses all threads up to 8 vCPUs.
-            - **Guest RAM: 4096 → 6144 MB** on a 16 GB host (8192 MB on 32 GB, 3072 MB on 8 GB).
-              Android 14 with Google Play services thrashes below ~4 GB; a thrashing guest is exactly
-              what shows up as "System UI isn't responding".
-            - **Create Device now sizes itself from your hardware** instead of hard-coding 3 cores /
-              4 GB / Auto. A caption next to the button names the values it picked, and
-              "Apply hardware recommendations" still overrides them on demand.
-            - **Post-boot Android tuning** (new, on by default, Settings → Performance can turn it off):
-              on every fresh boot PICXY halves the three Android animation scales
-              (`window_animation_scale`, `transition_animation_scale`, `animator_duration_scale` → 0.5)
-              and sets `hide_error_dialogs=1`, which is what removes the modal
-              **"System UI isn't responding"** box. Animations and that dialog are the two biggest
-              sources of *perceived* lag on an emulator. Both are plain `adb shell settings put`
-              commands — no root, no image edit — and can be reverted in Android's developer options.
-            - **PICXY stopped polling the guest to death.** FPS was read with
-              `adb shell dumpsys SurfaceFlinger --latency` on every telemetry tick (0.5–1 s), i.e. a
-              shell command inside the guest several times a second competing with the guest's own CPU.
-              It is now sampled at most every 3 s; the 4 GB instance directory walk is done at most
-              every 15 s instead of every tick. Host CPU/RAM still refresh on every tick.
-            - **Correct renderer names in `config.ini`.** The AVD file still wrote the retired
-              `angle_indirect` value (the CLI was fixed in alpha.45 but the config file was not), so the
-              emulator failed its renderer lookup, silently fell back to `auto`, and landed on the host
-              GPU path that fails on this driver. `config.ini` now uses the same canonical names as the
-              command line (`swangle` / `swiftshader` / `host` / `auto`).
-            - **Black-screen heuristic tightened** from 22 KB to 8 KB: a live but simple Android screen
-              (notification shade, solid wallpaper) was close enough to the old threshold that a healthy
-              device could be restarted needlessly. A truly dead surface compresses to ~5–8 KB.
-            - `hw.lcd.depth=16` is now written to `config.ini` (16-bit framebuffers are what the
-              emulator's default display path expects; a mismatched depth costs an extra conversion).
+            ### 3. Install an APK and share a folder, straight from the rail
+            - **Install APK…** opens a multi-select file picker and installs each APK over ADB with a
+              per-file result.
+            - **Shared folder…** picks a Windows folder, pushes it to `/sdcard/PICXY/<name>` on the
+              device and triggers a media scan so Files/Gallery show it immediately.
 
-            ### 3. The emulator's raw side menus now have a PICXY twin
-            The emulator's own Qt toolbar and Extended Controls window cannot be hidden — emulator 37.4.4
-            has no `-no-toolbar` / `-hide-extended-controls` flag (verified against the binary). So PICXY
-            grew its own **Device controls** surface, built from the app's design tokens (cards, pills,
-            `PicxySecondaryButtonStyle`, `PicxySectionHeaderStyle`, glyph buttons — the same vocabulary as
-            the Devices page), available from **My Devices → Controls** on any running device:
-            Back, Home, Recents, Power, Volume up/down, Rotate and Screenshot, all through
-            `adb shell input keyevent` / `settings put system` — no Extended Controls needed for daily use.
-            The Settings page's rows were also brought onto the PICXY palette (combo, number, text and
-            toggle controls no longer fall back to stock WinUI styling), and the "Default GPU renderer"
-            option list no longer repeats "ANGLE (D3D11)" twice or mis-maps its index onto the enum.
+            ### 4. Device identity: Pixel 8, Xiaomi 14 or Galaxy S24
+            Create Device has an *identity* picker. PICXY passes
+            `-prop ro.product.model/brand/manufacturer=…` so Settings → About device shows a real phone
+            (Xiaomi 14 `23127PN0CC`, Galaxy S24 `SM-S921B`, Pixel 8) instead of `sdk_gphone64_x86_64`.
+            **Honest limit:** this changes the properties Android reads for the device identity; the
+            image's own build.prop partitions still carry the emulator strings, so a 100 % identity
+            change would need a modified system image.
 
-            ### Install
-            1. Download `PICXY-Android-Emulator-Setup-x64-v0.1.0.msi` (per-user install, no admin required)
-               or `PICXY-Android-Emulator-portable-win-x64-v0.1.0.zip`.
-            2. Launch PICXY. Everything is bundled: the Android Emulator, ADB and the Android 14
-               system image ship inside the product, so nothing is downloaded. The 4 GB image is
-               unpacked once on first launch (~1 minute).
-            3. Create a device and press Start.
+            ### 5. A fingerprint like a real phone
+            On every boot PICXY now sets a device PIN (1234) and walks Android's enrolment wizard while
+            touching the emulator's fingerprint sensor (`adb emu finger touch 1`), then verifies with
+            `dumpsys fingerprint`. Settings → Security → Fingerprint now shows an enrolled fingerprint
+            and apps can use biometrics. Toggle: Settings → Performance → *Enroll a fingerprint on boot*.
+
+            ### 6. The system keyboard types into Android
+            Three causes fixed:
+            - the AVD now writes `hw.keyboard.charmap=qwerty2` and `hw.keyboard.lid=no` next to
+              `hw.keyboard=yes`;
+            - the emulator ships `QtRawKeyboardInput = off`, so PICXY passes `-feature KeycodeForwarding`
+              for reliable host-to-guest key delivery;
+            - Android keeps the soft IME open while a hardware keyboard is attached unless
+              `show_ime_with_hard_keyboard=0` — PICXY sets it on boot. Screen also stays awake
+              (`stay_on_while_plugged_in=3`).
+
+            ### 7. Android, de-bloated
+            On every boot PICXY removes, for the device user:
+            **Google Maps · YouTube Music · Digital Wellbeing · Emergency · Google TV**.
+            (`pm uninstall --user 0`, guarded by `pm path`, so a package missing from the image is
+            skipped.) They disappear from the launcher and from background processes; the APKs remain in
+            the read-only system image, so a factory reset brings them back. Toggle: Settings →
+            Performance → *Remove Android bloatware on boot*.
+
+            ### 8. Full screen, maximise, minimise
+            Rail buttons for the emulator window: **Maximise** (`SW_MAXIMIZE`), **Minimise**
+            (`SW_MINIMIZE`) and **Full screen** (posts F11, the emulator's own fullscreen toggle —
+            there is no command-line flag for it).
 
             ### Updating an existing install (94 MB instead of 1.6 GB)
             `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application, the
@@ -380,7 +372,6 @@ jobs:
 
             ### Notes
             - Hardware virtualization (WHPX / VT-x / AMD-V) is required for usable performance.
-              PICXY never disables Hyper-V, VBS, Memory Integrity or Defender.
             - Android 14 (Google APIs, x86_64) is the only Android release in PICXY; its image is
               bundled and never downloaded.
             - Requires Windows 10 22H2 x64 or Windows 11 x64.

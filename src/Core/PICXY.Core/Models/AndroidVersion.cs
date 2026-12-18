@@ -49,6 +49,20 @@ public static class AndroidCatalog
     /// <summary>The one Android release PICXY ships.</summary>
     public static AndroidVersion Default => Supported[0];
 
+    /// <summary>
+    /// Device identities that can be presented to Android as a real phone. The emulator's
+    /// <c>-prop</c> option can only set properties whose names start with <c>ro.</c> and are
+    /// writable by the boot property service (<c>qemu_prop</c>); the ones that actually reach
+    /// <c>Build.MODEL</c>, <c>Build.BRAND</c> and <c>Build.MANUFACTURER</c> are the
+    /// <c>ro.product.*</c> family, which is what the Settings → About device screen reads.
+    /// </summary>
+    public static readonly (string Id, string Label, string Model, string Brand, string Manufacturer)[] DeviceIdentityPresets =
+    [
+        ("google",   "Google Pixel 8",  "Pixel 8",          "google",  "Google"),
+        ("xiaomi",   "Xiaomi 14",       "23127PN0CC",       "Xiaomi",  "Xiaomi"),
+        ("samsung",  "Galaxy S24",      "SM-S921B",         "samsung", "samsung")
+    ];
+
     public static AndroidVersion? Find(string id) =>
         Supported.FirstOrDefault(v => string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase));
 }

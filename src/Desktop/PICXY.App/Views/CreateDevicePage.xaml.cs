@@ -46,6 +46,8 @@ public sealed partial class CreateDevicePage : UserControl
         {
             ProfileBox.ItemsSource = DeviceProfileCatalog.Profiles.Select(p => p.Name).ToList();
             ProfileBox.SelectedIndex = 0;
+            IdentityBox.ItemsSource = AndroidCatalog.DeviceIdentityPresets.Select(p => p.Label).ToList();
+            IdentityBox.SelectedIndex = 0;
 
             CoresBox.ItemsSource = Enumerable.Range(1, 8).Select(n => n.ToString(CultureInfo.InvariantCulture)).ToList();
             RamBox.ItemsSource = new[] { "1024", "1536", "2048", "3072", "4096", "6144", "8192", "12288", "16384" };
@@ -149,6 +151,9 @@ public sealed partial class CreateDevicePage : UserControl
         CancelButton.Content = "Cancel edit";
 
         NameBox.Text = instance.Name;
+        var identityIdx = Array.FindIndex(AndroidCatalog.DeviceIdentityPresets,
+            p => string.Equals(p.Id, instance.DeviceIdentityId, StringComparison.OrdinalIgnoreCase));
+        IdentityBox.SelectedIndex = identityIdx >= 0 ? identityIdx : 0;
         var profileIndex = DeviceProfileCatalog.Profiles.ToList().FindIndex(p => p.Id == instance.DeviceProfileId);
         if (profileIndex >= 0) ProfileBox.SelectedIndex = profileIndex;
 
@@ -241,8 +246,11 @@ public sealed partial class CreateDevicePage : UserControl
         int storage = int.TryParse(StorageBox.SelectedItem as string, out var s) ? s : 8192;
         int refresh = int.TryParse(RefreshBox.SelectedItem as string, out var rfh) ? rfh : 60;
 
+        var identityIndex = Math.Clamp(IdentityBox.SelectedIndex, 0, AndroidCatalog.DeviceIdentityPresets.Length - 1);
+
         var instance = _editing ?? new Instance();
         instance.Name = string.IsNullOrWhiteSpace(NameBox.Text) ? "PICXY Device" : NameBox.Text.Trim();
+        instance.DeviceIdentityId = AndroidCatalog.DeviceIdentityPresets[identityIndex].Id;
         instance.AndroidVersionId = version.Id;
         instance.DeviceProfileId = profile.Id;
         instance.CpuCores = cores;

@@ -8,6 +8,9 @@
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="224" />
             <ColumnDefinition Width="*" />
+            <!-- Emulator rail: PICXY's own control strip for the running device, shown only while
+                 a device is running (the emulator's stock Qt toolbar cannot be hidden). -->
+            <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
         <!-- ═══════════════ Sidebar ═══════════════ -->
@@ -90,5 +93,19 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- ═══════════════ Emulator rail ═══════════════ -->
+        <Border x:Name="EmulatorRailHost" Grid.Column="2" Visibility="Collapsed"
+                Background="{StaticResource PicxyBackgroundSecondaryBrush}"
+                BorderBrush="{StaticResource PicxyHairlineBrush}" BorderThickness="1,0,0,0"
+                Padding="8,16,8,16">
+            <ScrollViewer VerticalScrollBarVisibility="Hidden">
+                <StackPanel x:Name="EmulatorRail" Spacing="8">
+                    <TextBlock Text="EMULATOR" Style="{StaticResource PicxyCaptionText}" CharacterSpacing="80" />
+                    <TextBlock x:Name="EmulatorRailTarget" Text="No device running" Style="{StaticResource PicxyCaptionText}"
+                               TextWrapping="Wrap" MaxWidth="70" />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
     </Grid>
 </Window>

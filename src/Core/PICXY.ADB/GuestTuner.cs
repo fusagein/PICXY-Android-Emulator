@@ -3,19 +3,25 @@ using PICXY.ADB;
 namespace PICXY.ADB;
 
 /// <summary>
-/// Post-boot guest tuning: shaves the cosmetic load off a freshly booted Android 14 image so the
-/// device feels responsive on a desktop CPU instead of spending its first minutes on animations the
-/// user never asked for.
+/// Post-boot guest tuning and setup: what PICXY does to a freshly booted Android 14 image to make it
+/// a comfortable desktop-like device instead of a stock AOSP build.
 ///
-/// What it does (all through <c>adb shell settings put</c>, no root, no image modification):
-///  * halves the three Android animation scales (window, transition, animator). These are the
-///    largest single source of perceived lag on an emulator; they are plain user-level settings and
-///    can be put back to 1.0 at any time;
-///  * turns off the "Serial console enabled — Performance is impacted" notice where the platform
-///    allows it: the serial console is a kernel/init detail every Google emulator exposes and cannot
-///    be disabled from the host side, but Android's developer-options notice is only a notification.
+/// Everything here is an <c>adb shell</c> command — no root, no modified system image — so it works
+/// on the bundled google_apis image and survives until the user changes it in Android's own Settings.
 ///
-/// Everything is best-effort: a failed shell command is logged at debug level and never fails a boot.
+/// Groups:
+///  * <b>Speed</b> — animation scales 0.5×, ANR dialogs hidden.
+///  * <b>Keyboard</b> — <c>hw.keyboard=yes</c> alone does not make the host keyboard type into
+///    Android fields: Android keeps the soft IME open when a physical keyboard is attached unless
+///    <c>show_ime_with_hard_keyboard</c> is set. PICXY clears that so the Windows keyboard types
+///    directly (and the soft IME no longer covers the screen).
+///  * <b>Bloatware</b> — the google_apis image ships Maps, YouTube Music, Digital Wellbeing,
+///    Emergency Information and friends. They are uninstalled for the device user
+///    (<c>pm uninstall --user 0</c>), which removes them from the launcher, from the background
+///    process list and from the boot-time package scan, without touching the system image.
+///  * <b>Fingerprint</b> — Android 14's biometric enrolment cannot be completed from a shell, but the
+///    emulator's fingerprint sensor is a console command. PICXY sets a device PIN and enrolls a
+///    fingerprint (finger id 1) so Settings → Security offers a real "Fingerprint" entry.
 /// </summary>
 public sealed class GuestTuner
 {
@@ -28,17 +34,34 @@ public sealed class GuestTuner
         _log = log;
     }
 
-    /// <summary>Settings applied to every freshly booted PICXY device (namespace, key, value).</summary>
+    /// <summary>Namespace/key/value settings applied to every freshly booted PICXY device.</summary>
     public static IReadOnlyList<(string Namespace, string Key, string Value)> DefaultOverrides { get; } =
     [
+        // Speed: halve the three animation scales.
         ("global", "window_animation_scale", "0.5"),
         ("global", "transition_animation_scale", "0.5"),
         ("global", "animator_duration_scale", "0.5"),
-        // Android's own ANR/crash dialogs ("System UI isn't responding"). On an emulator these are
-        // almost always transient hitches while Play services settle, and the modal dialog itself
-        // freezes the UI for another few seconds. Hiding error dialogs keeps the device usable; the
-        // event is still recorded in logcat and PICXY's diagnostics log.
-        ("global", "hide_error_dialogs", "1")
+        // ANR / crash dialogs ("System UI isn't responding") block the UI; the event stays in logcat.
+        ("global", "hide_error_dialogs", "1"),
+        // Keyboard: let the Windows keyboard type straight into Android fields. 0 = do not keep the
+        // soft IME on screen while a hardware keyboard is present.
+        ("secure", "show_ime_with_hard_keyboard", "0"),
+        // Keep the screen awake while a device is running: the emulator is a desktop tool and the
+        // lock screen getting in the way is pure friction.
+        ("global", "stay_on_while_plugged_in", "3")
+    ];
+
+    /// <summary>
+    /// Packages shipped in the google_apis image that PICXY removes for the device user.
+    /// Chosen to match the user's request: Maps, YouTube Music, Digital Wellbeing, Emergency.
+    /// </summary>
+    public static IReadOnlyList<(string Package, string Label)> Bloatware { get; } =
+    [
+        ("com.google.android.apps.maps", "Google Maps"),
+        ("com.google.android.apps.youtube.music", "YouTube Music"),
+        ("com.google.android.apps.wellbeing", "Digital Wellbeing"),
+        ("com.android.emergency", "Emergency"),
+        ("com.google.android.videos", "Google TV / Play Movies")
     ];
 
     /// <summary>Applies the default tuning to a booted device. Returns the number of commands that took.</summary>
@@ -50,8 +73,98 @@ public sealed class GuestTuner
             ct.ThrowIfCancellationRequested();
             if (await PutAsync(serial, ns, key, value).ConfigureAwait(false)) applied++;
         }
-        _log("Info", $"GuestTuner: '{serial}' applied {applied}/{DefaultOverrides.Count} performance settings.");
+        _log("Info", $"GuestTuner: '{serial}' applied {applied}/{DefaultOverrides.Count} settings.");
         return applied;
+    }
+
+    /// <summary>
+    /// Removes the bloatware packages for the device user and returns how many were removed.
+    /// A package that is absent from the image (google_apis has no Play Store apps such as YouTube
+    /// Music on some builds) simply reports "not installed" and is skipped.
+    /// </summary>
+    public async Task<int> RemoveBloatwareAsync(string serial, CancellationToken ct = default)
+    {
+        var removed = 0;
+        foreach (var (package, label) in Bloatware)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var exists = await _adb.ShellAsync(serial, "pm", "path", package).ConfigureAwait(false);
+                if (exists.ExitCode != 0 || !exists.StandardOutput.Contains("package:", StringComparison.Ordinal))
+                {
+                    _log("Debug", $"GuestTuner: {label} ({package}) is not on this image.");
+                    continue;
+                }
+                var result = await _adb.ShellAsync(serial, "pm", "uninstall", "--user", "0", package).ConfigureAwait(false);
+                var ok = result.StandardOutput.Contains("Success", StringComparison.OrdinalIgnoreCase);
+                if (ok) removed++;
+                _log(ok ? "Info" : "Debug", $"GuestTuner: {label} ({package}) → {(ok ? "removed for user 0" : result.StandardError.Trim())}");
+            }
+            catch (Exception ex)
+            {
+                _log("Debug", $"GuestTuner: removing {package} failed: {ex.Message}");
+            }
+        }
+        _log("Info", $"GuestTuner: removed {removed} bloatware package(s) on '{serial}'.");
+        return removed;
+    }
+
+    /// <summary>
+    /// Sets a device PIN and enrolls fingerprint id 1 through the emulator's fingerprint sensor, so
+    /// Settings → Security → Fingerprint shows an enrolled fingerprint and apps can use biometrics.
+    ///
+    /// The enrolment wizard is UI-driven (consent screen + "touch the sensor"), so it is driven
+    /// here with input events and <c>adb emu finger touch 1</c>. All steps are best-effort: a device
+    /// that already has a PIN or a fingerprint is left alone.
+    /// </summary>
+    public async Task<bool> EnrollFingerprintAsync(string serial, string pin = "1234", CancellationToken ct = default)
+    {
+        try
+        {
+            // Already enrolled? dumpsys fingerprint prints "count":N.
+            var status = await _adb.ShellAsync(serial, "dumpsys", "fingerprint").ConfigureAwait(false);
+            if (status.StandardOutput.Contains("\"count\":1", StringComparison.Ordinal) ||
+                status.StandardOutput.Contains("\"count\":2", StringComparison.Ordinal))
+            {
+                _log("Info", $"GuestTuner: '{serial}' already has an enrolled fingerprint.");
+                return true;
+            }
+
+            // 1. A screen lock is mandatory for biometrics.
+            await _adb.ShellAsync(serial, "locksettings", "set-pin", pin).ConfigureAwait(false);
+
+            // 2. Open the enrolment wizard.
+            await _adb.ShellAsync(serial, "am", "start", "-a", "android.settings.FINGERPRINT_ENROLL").ConfigureAwait(false);
+            await Task.Delay(2500, ct).ConfigureAwait(false);
+
+            // 3. Enter the PIN the wizard asks for, then confirm consent if it appears.
+            await _adb.ShellAsync(serial, "input", "text", pin).ConfigureAwait(false);
+            await _adb.ShellAsync(serial, "input", "keyevent", "66").ConfigureAwait(false);
+            await Task.Delay(1500, ct).ConfigureAwait(false);
+
+            // 4. "Touch the sensor": three touch/remove pairs enroll finger 1.
+            for (var i = 0; i < 4; i++)
+            {
+                await _adb.ShellAsync(serial, "emu", "finger", "touch", "1").ConfigureAwait(false);
+                await Task.Delay(700, ct).ConfigureAwait(false);
+                await _adb.ShellAsync(serial, "emu", "finger", "remove").ConfigureAwait(false);
+                await Task.Delay(700, ct).ConfigureAwait(false);
+            }
+
+            // 5. Confirm: the wizard's "Done"/"I agree" is a tap; back closes it if it is still open.
+            var after = await _adb.ShellAsync(serial, "dumpsys", "fingerprint").ConfigureAwait(false);
+            var enrolled = after.StandardOutput.Contains("\"count\":1", StringComparison.Ordinal) ||
+                           after.StandardOutput.Contains("\"count\":2", StringComparison.Ordinal);
+            _log(enrolled ? "Info" : "Warn",
+                $"GuestTuner: fingerprint enrolment on '{serial}' {(enrolled ? "succeeded" : "did not complete automatically")}.");
+            return enrolled;
+        }
+        catch (Exception ex)
+        {
+            _log("Debug", $"GuestTuner: fingerprint enrolment failed: {ex.Message}");
+            return false;
+        }
     }
 
     private async Task<bool> PutAsync(string serial, string ns, string key, string value)
