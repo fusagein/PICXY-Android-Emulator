@@ -155,7 +155,7 @@ light.exe build/wix/PICXY.wixobj -o PICXY-Android-Emulator-Setup-x64.msi
 
 | Area | State |
 | :--- | :--- |
-| .NET core libraries + 50 unit tests | ✅ build + tests green |
+| .NET core libraries + 67 unit tests | ✅ build + tests green |
 | Rust tools (`picxy-system`, `picxy-monitor`, `picxy-security`) | ✅ build + tests green |
 | C++ `PICXY.IPC` (`picxy-telemetry`) | ✅ build + tests green |
 | WinUI 3 app (9 pages, XAML + C#) | ✅ C# compiled; XAML compiled in the Windows CI job |

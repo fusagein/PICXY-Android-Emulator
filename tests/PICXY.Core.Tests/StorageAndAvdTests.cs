@@ -400,6 +400,116 @@ public class EmulatorArgumentTests
     }
 
     [Fact]
+    public void Fresh_device_does_not_ask_for_a_snapshot_that_does_not_exist_and_disables_metrics()
+    {
+        // A fresh AVD has no default_boot snapshot: asking for it logged
+        // "Device 'cache' does not have the requested snapshot 'default_boot'" and
+        // "The emulator hardware cannot load snapshot" on the very first start. A missing snapshot is
+        // detected from the AVD definition, so the start passes -no-snapshot-load (cold boot) and
+        // keeps save-on-exit: the second start then quick boots.
+        using var manager = Manager("/tmp/picxy-args6");
+        var instance = new Instance { QuickBoot = true, ColdBootOnExit = false };
+        var args = manager.BuildArguments(instance);
+
+        Assert.Contains("-no-snapshot-load", args);
+        Assert.DoesNotContain("-no-snapshot-save", args);
+        Assert.DoesNotContain("-no-snapshot", args);
+        Assert.DoesNotContain("-snapshot", args);
+        Assert.Contains("-no-metrics", args);
+        Assert.Contains("-no-nested-warnings", args);
+    }
+
+    [Fact]
+    public void Default_start_loads_the_snapshot_once_it_exists()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "picxy-snap-" + Guid.NewGuid().ToString("N"));
+        var paths = PicxyPaths.Default(root);
+        paths.EnsureCreated();
+        var writer = new AvdConfigWriter(paths.EngineRoot, paths.AvdRoot, paths.InstancesRoot);
+        using var manager = new EmulatorProcessManager(paths.EngineRoot, new NullLogger(), paths.AvdRoot);
+
+        var instance = new Instance { AndroidVersionId = "android-14", QuickBoot = true };
+        writer.Write(instance);
+        Assert.False(manager.DefaultBootSnapshotExists(instance));
+
+        var snapDir = Path.Combine(writer.AvdDirectory(instance), "snapshots", "default_boot");
+        Directory.CreateDirectory(snapDir);
+        File.WriteAllBytes(Path.Combine(snapDir, "snapshot.pb"), [1, 2, 3]);
+        Assert.True(manager.DefaultBootSnapshotExists(instance));
+
+        var args = manager.BuildArguments(instance);
+        Assert.DoesNotContain("-no-snapshot-load", args);
+        Assert.DoesNotContain("-snapshot", args);   // the launcher picks default_boot itself
+
+        Directory.Delete(root, recursive: true);
+    }
+
+    [Fact]
+    public void Cold_boot_on_exit_disables_snapshots_entirely()
+    {
+        using var manager = Manager("/tmp/picxy-args7");
+        var instance = new Instance { QuickBoot = true, ColdBootOnExit = true };
+        var args = manager.BuildArguments(instance);
+        Assert.Contains("-no-snapshot", args);
+        Assert.DoesNotContain("-no-snapshot-save", args);
+    }
+
+    [Fact]
+    public void Avd_writer_creates_the_quickboot_choice_ini_the_launcher_reads()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "picxy-qbc-" + Guid.NewGuid().ToString("N"));
+        var paths = PicxyPaths.Default(root);
+        paths.EnsureCreated();
+        var writer = new AvdConfigWriter(paths.EngineRoot, paths.AvdRoot, paths.InstancesRoot);
+
+        var quick = new Instance { AndroidVersionId = "android-14", QuickBoot = true };
+        writer.Write(quick);
+        var choice = Path.Combine(writer.AvdDirectory(quick), "quickbootChoice.ini");
+        Assert.True(File.Exists(choice));
+        Assert.Contains("saveOnExit=true", File.ReadAllText(choice));
+        Assert.DoesNotContain("[General]", File.ReadAllText(choice));
+
+        var cold = new Instance { AndroidVersionId = "android-14", QuickBoot = false };
+        writer.Write(cold);
+        var coldChoice = Path.Combine(writer.AvdDirectory(cold), "quickbootChoice.ini");
+        Assert.Contains("saveOnExit=false", File.ReadAllText(coldChoice));
+
+        Directory.Delete(root, recursive: true);
+    }
+
+    [Fact]
+    public void Emulator_ui_settings_disable_the_compatibility_warning_in_the_ini_file()
+    {
+        // The emulator's QSettings key for the modal "Compatibility Warnings" box is
+        // showCompatibilityWarning_<avd-name>; false hides it. Verified against the AOSP emulator
+        // sources (emulator-qt-window.cpp displayCheckWarnings / qt-settings.h).
+        var root = Path.Combine(Path.GetTempPath(), "picxy-ui-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var conf = Path.Combine(root, "Android Open Source Project", "Emulator.conf");
+
+        var first = EmulatorUiSettings.Suppress("picxy_test", logger: null, configRoot: root);
+        Assert.True(first > 0);
+        var text = File.ReadAllText(conf);
+        Assert.Contains("showCompatibilityWarning_picxy_test=false", text);
+        Assert.Contains("showGpuWarning=false", text);
+        Assert.Contains("showNestedWarning=false", text);
+        Assert.Contains("[General]", text);
+
+        // Second call is a no-op: the values are already there.
+        var second = EmulatorUiSettings.Suppress("picxy_test", logger: null, configRoot: root);
+        Assert.Equal(0, second);
+
+        // Another AVD adds its own per-AVD key without duplicating the global ones.
+        EmulatorUiSettings.Suppress("picxy_other", logger: null, configRoot: root);
+        var after = File.ReadAllLines(conf);
+        Assert.Equal(1, after.Count(l => l.Trim() == "showCompatibilityWarning_picxy_test=false"));
+        Assert.Equal(1, after.Count(l => l.Trim() == "showGpuWarning=false"));
+        Assert.Contains("showCompatibilityWarning_picxy_other=false", after);
+
+        Directory.Delete(root, recursive: true);
+    }
+
+    [Fact]
     public void Snapshot_load_requests_the_default_boot_snapshot()
     {
         using var manager = Manager("/tmp/picxy-args4");

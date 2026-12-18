@@ -307,7 +307,7 @@ jobs:
             - ADB integration: package listing, APK install (incl. drag-and-drop), launch, uninstall, screenshots.
             - Real telemetry: CPU/RAM per emulator process, FPS/frame time from SurfaceFlinger, storage usage.
             - Native companion tools: picxy-telemetry (named-pipe IPC), picxy-system, picxy-monitor, picxy-security.
-            - 50 unit tests (.NET) + Rust NIST SHA-256 vectors + C++ IPC protocol tests.
+            - 67 unit tests (.NET) + Rust NIST SHA-256 vectors + C++ IPC protocol tests.
 
             ### Install
             1. Download `PICXY-Android-Emulator-Setup-x64-v0.1.0.msi` (per-user install, no admin required)
@@ -317,18 +317,46 @@ jobs:
                unpacked once on first launch (~1 minute).
             3. Create a device and press Start.
 
-            ### Start-up crash fixed (0xC0000005)
-            The Android Emulator 37.x launcher needs a `platform-tools` folder directly under its SDK
-            root (`ANDROID_SDK_ROOT`). PICXY keeps ADB in `tools\platform-tools`, so the launcher found
-            none, printed nothing and died with an access violation a quarter of a second after start.
-            The bundle now links `engine\platform-tools` to the ADB folder automatically (a directory
-            junction: no copy, no admin rights), which is verified before every start.
+            ### The black window and the warning dialog are fixed
+
+            alpha.44 got the emulator running (`AEHD is operational`, gfxstream on the host GPU), but two
+            things still stood between you and Android:
+
+            **1. A modal "Compatibility Warnings" dialog** — *"Update to Windows Hypervisor Platform
+            (WHPX) … Android Emulator hypervisor driver support ends Jan 1, 2027"*. It is informational
+            (the boot works) and it is shown by the emulator's own Qt window while Android is already
+            booting behind it. PICXY now switches it off for every device before launching: the
+            emulator's settings key `showCompatibilityWarning_<avd>` (and the sibling "never show again"
+            keys) are written to the registry (`HKCU\Software\Android Open Source Project\Emulator`) and
+            to the ini equivalent, and the launch line carries `-no-nested-warnings` and `-no-metrics`.
+
+            **2. A black screen.** Four separate causes, all removed:
+            - PICXY passed `-no-boot-anim` — with the boot animation off the window is a pure black
+              rectangle for the entire first boot. The flag is gone, so you see Android booting.
+            - `quickbootChoice.ini` was never written, so the launcher logged
+              *"Failed to process .ini file … for reading"* on every start. PICXY writes it now.
+            - a fresh device has no `default_boot` snapshot, yet the launcher asked for one. PICXY now
+              checks whether the snapshot exists: the first start is a clean cold boot
+              (`-no-snapshot-load`), and from the second start on the device quick-boots from the
+              snapshot saved on the previous clean shutdown.
+            - `-gpu auto` resolved to the host GPU, where `opengl32sw` is missing and the NVIDIA
+              pbuffer path fails (`Software OpenGL failed`, `wglReleasePbufferDC failed`). The software
+              ladder now starts with **`swangle`** (ANGLE + SwiftShader over D3D11/WARP), then
+              `swiftshader`, `lavapipe`, `software`.
+
+            And a safety net that needs no action from you: after Android reports boot completed, PICXY
+            takes two screenshots 4 s apart. If the picture is flat (a black surface), it switches the
+            device to `swangle` and restarts the emulator once, by itself.
 
             Also in this build:
-            - the AVD `.ini` now writes `target=android-34` (API level) instead of `android-14`;
-            - every GPU renderer name is one the 37.x binary accepts (`auto|host|software|lavapipe|swiftshader|swangle`);
-            - if a renderer still fails, PICXY retries the remaining software renderers automatically
-              (swiftshader → swangle → lavapipe → software) and remembers the one that worked;
+            - the status bar now reports the real boot progress: `emulator-5554 is online — Android is
+              booting…` → `Android is ready.`;
+            - closing the emulator window (exit code 0) is reported as *stopped*, not as a crash;
+            - a device whose Android version has no installed image is moved automatically to the
+              bundled Android 14 image and starts — no dead-end message;
+            - the AVD `.ini` writes `target=android-34` (API level) and every GPU renderer name is one
+              the 37.x binary accepts; a renderer that still fails is retried automatically and the one
+              that worked is remembered;
             - native crashes report the faulting module from the Windows event log.
 
             ### CPU acceleration — automatic now

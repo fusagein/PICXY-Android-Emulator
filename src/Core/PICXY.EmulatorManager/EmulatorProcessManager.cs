@@ -71,7 +71,13 @@ public sealed class EmulatorProcessManager : IDisposable
     /// Renderer names that emulator 37.x actually accepts (-help-gpu): auto | host | software |
     /// lavapipe | swiftshader | swangle. "swiftshader_indirect" and "angle_indirect" were removed.
     /// </summary>
-    public static readonly string[] SoftwareRenderers = ["swiftshader", "swangle", "lavapipe", "software"];
+    /// <remarks>
+    /// Ordered by how reliably the guest picture reaches a Windows desktop: "swangle" is ANGLE over
+    /// SwiftShader, which presents through D3D11/WARP and survives drivers whose native OpenGL
+    /// pbuffer path fails ("wglReleasePbufferDC failed", "Software OpenGL failed"); "swiftshader"
+    /// is the pure-CPU fallback; "lavapipe"/"software" are last resorts.
+    /// </remarks>
+    public static readonly string[] SoftwareRenderers = ["swangle", "swiftshader", "lavapipe", "software"];
 
     public List<string> BuildArguments(Instance instance, bool forSnapshotLoad = false, string? gpuOverride = null)
     {
@@ -79,7 +85,10 @@ public sealed class EmulatorProcessManager : IDisposable
         var args = new List<string>
         {
             "-avd", avdName,
-            "-no-boot-anim",
+            // NOTE: -no-boot-anim is deliberately NOT passed. With the boot animation disabled the
+            // emulator window is a pure black rectangle for the whole first cold boot (60-120 s on a
+            // mid-range CPU), which is exactly the "black screen" users reported. The animation is
+            // the only visual feedback that the guest is alive and progressing.
             "-netdelay", "none",
             "-netspeed", "full",
             // GPU renderer names changed in emulator 37.x: "swiftshader_indirect" / "angle_indirect"
@@ -123,15 +132,40 @@ public sealed class EmulatorProcessManager : IDisposable
         args.Add("-accel");
         args.Add(instance.UseHardwareAcceleration ? "on" : "off");
 
-        // Snapshots: quick boot loads `default_boot` and saves it again on a clean exit. When quick
-        // boot is disabled we disable snapshots entirely so every start is a true cold boot.
+        // Snapshots (quick boot).
+        //  * A device that has never booted has no `default_boot` snapshot. Asking for one produced
+        //    "Device 'cache' does not have the requested snapshot 'default_boot'" and
+        //    "The emulator hardware cannot load snapshot" on the very first start, so a missing
+        //    snapshot is detected here and -no-snapshot-load is passed instead.
+        //  * When a snapshot does exist, the default start loads it (real quick boot) and a clean
+        //    exit saves it again.
+        //  * Quick boot off / cold-boot-on-exit: snapshots are disabled entirely (-no-snapshot).
         if (!instance.QuickBoot || instance.ColdBootOnExit)
+        {
             args.Add("-no-snapshot");
+        }
         else if (forSnapshotLoad)
         {
             args.Add("-snapshot");
             args.Add("default_boot");
         }
+        else if (!DefaultBootSnapshotExists(instance))
+        {
+            // Cold boot, but keep save-on-exit so the next start can quick boot.
+            args.Add("-no-snapshot-load");
+        }
+
+        // Usage metrics are Google Analytics traffic; there is no reason to phone home from a
+        // desktop product and the emulator's first launch otherwise shows a blocking metrics prompt.
+        args.Add("-no-metrics");
+
+        // The emulator's own "Compatibility Warnings" modal is what blocked the very first boot:
+        // "Update to Windows Hypervisor Platform (WHPX) ... Android Emulator hypervisor driver
+        // support ends Jan 1, 2027" (USER_WARNING raised by hasCompatibleHypervisor whenever AEHD is
+        // the accelerator). It is informational only - the boot works - but the Qt dialog waits on
+        // the user, so Android never appears. The nested-virtualization warning is suppressed with
+        // its dedicated flag; the compatibility box is suppressed in SuppressCompatibilityWarnings().
+        args.Add("-no-nested-warnings");
 
         if (instance.HeadlessStart)
             args.Add("-no-window");
@@ -161,6 +195,36 @@ public sealed class EmulatorProcessManager : IDisposable
         return File.Exists(Path.Combine(dir, "system.img")) ? dir : null;
     }
 
+    /// <summary>
+    /// True when the per-instance AVD already holds a usable <c>default_boot</c> snapshot
+    /// (&lt;avd&gt;/snapshots/default_boot/snapshot.pb). The AVD folder is located through the .ini file the
+    /// launcher itself reads, so this can never disagree with what the emulator will look at.
+    /// </summary>
+    public bool DefaultBootSnapshotExists(Instance instance)
+    {
+        try
+        {
+            var avdDir = AvdDirectoryFromIni(instance);
+            if (avdDir is null) return false;
+            return File.Exists(Path.Combine(avdDir, "snapshots", "default_boot", "snapshot.pb"));
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Reads <c>path=</c> from &lt;avdHome&gt;/&lt;avd&gt;.ini; null when the definition is missing.</summary>
+    private string? AvdDirectoryFromIni(Instance instance)
+    {
+        var ini = Path.Combine(_avdHome, AvdConfigWriter.AvdName(instance) + ".ini");
+        if (!File.Exists(ini)) return null;
+        foreach (var line in File.ReadLines(ini))
+        {
+            if (!line.StartsWith("path=", StringComparison.OrdinalIgnoreCase)) continue;
+            var path = line[5..].Trim();
+            if (path.Length > 0) return path;
+        }
+        return null;
+    }
+
     public async Task<EmulatorLaunchResult> StartAsync(Instance instance, string emulatorExe, bool forSnapshotLoad = false, CancellationToken ct = default, string? gpuOverride = null)
     {
         ArgumentNullException.ThrowIfNull(instance);
@@ -168,6 +232,11 @@ public sealed class EmulatorProcessManager : IDisposable
             return new EmulatorLaunchResult(false, null, string.Empty, "An emulator process is already running for this instance.");
         if (!File.Exists(emulatorExe))
             return new EmulatorLaunchResult(false, null, string.Empty, $"Android Emulator binary not found at {emulatorExe}. Install the engine from Diagnostics first.");
+
+        // The emulator's Qt "Compatibility Warnings" box (WHPX / AEHD sunset notice) is modal and
+        // blocks the first boot behind a black window. Silence it for this AVD before every start.
+        try { EmulatorUiSettings.Suppress(AvdConfigWriter.AvdName(instance), _logger); }
+        catch (Exception ex) { _logger.Warn("Emulator", $"Could not silence the emulator warning dialogs: {ex.Message}"); }
 
         var args = BuildArguments(instance, forSnapshotLoad, gpuOverride);
         var commandLine = $"{Quote(emulatorExe)} {string.Join(' ', args.Select(Quote))}";

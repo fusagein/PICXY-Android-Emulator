@@ -259,6 +259,66 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4k. alpha.44 booted the emulator — and it was black, behind a modal warning (alpha.45)
+
+With alpha.44 the launcher finally survived, AEHD came up (`AEHD is operational`), gfxstream
+initialised on the host GTX 1060, netsim started, and the process then exited with **code 0** after
+about a minute while the user saw a black window and a warning dialog. The log, the screenshot and
+the emulator's own sources explain every piece of that.
+
+### 1. The blocking dialog: `Compatibility Warnings` (WHPX / AEHD sunset)
+
+```
+INFO  | ... hasCompatibleHypervisor: AEHD
+WARNING | Update to Windows Hypervisor Platform (WHPX) ... Android Emulator hypervisor driver support ends Jan 1, 2027
+```
+
+`EmulatorQtWindow::displayCheckWarnings()` (emulator-qt-window.cpp) builds a **modal QMessageBox**
+titled *Compatibility Warnings*, gated on the Qt `QSettings` key
+`showCompatibilityWarning_<avd-name>` (constant `SHOW_COMPATIBILITY_WARNING` in `qt-settings.h`).
+It is raised because AEHD is scheduled for removal on 2026-12-31 — informational only; the boot
+works. But the dialog waits for an OK click while Android is already booting behind it, so the
+window stays black until the user finds the box.
+
+* New `EmulatorUiSettings.Suppress(avdName)` writes `showCompatibilityWarning_<avd> = false` plus
+  the sibling "never show again" keys (`showAvdArchWarning`, `showGpuWarning`, `showAdbWarning`,
+  `showNestedWarning`, `showVirtualSceneInfo`) to `HKCU\Software\Android Open Source Project\Emulator`
+  (QSettings `NativeFormat` on Windows) **and** to
+  `<APPDATA>\Android Open Source Project\Emulator.conf` (QSettings `IniFormat`).
+* It is called for every start from `EmulatorProcessManager.StartAsync`, and `-no-nested-warnings`
+  plus `-no-metrics` are now on the command line (`-no-metrics` also removes the first-launch
+  metrics prompt).
+
+### 2. The black screen
+
+Three independent causes, all removed:
+
+| Symptom in the log | Cause | Fix |
+| :--- | :--- | :--- |
+| window is a black rectangle for the whole first boot | PICXY passed **`-no-boot-anim`**, the only visual feedback that the guest is alive | flag removed |
+| `Failed to process .ini file … quickbootChoice.ini for reading` | PICXY never wrote the 1-line ini the launcher reads (`saveOnExit`) | `AvdConfigWriter` writes `quickbootChoice.ini` (plain `key=value`, no section — `android::base::IniFile` skips section headers) |
+| `Device 'cache' does not have the requested snapshot 'default_boot'` / `Saving snapshot 'default_boot' took 334 ms` | a fresh AVD has no snapshot, yet the launcher tried to load one | `EmulatorProcessManager.DefaultBootSnapshotExists()` reads the AVD `path=` from the `.ini` and passes `-no-snapshot-load` while `snapshots/default_boot/snapshot.pb` is absent; once it exists the default start quick-boots from it and saves it on exit |
+| `Critical: Failed to load opengl32sw` → `Software OpenGL failed. Falling back to system OpenGL.` → `wglReleasePbufferDC failed … 0xc0070591` | `-gpu auto` resolves to the host GPU; `opengl32sw.dll` is not shipped by Google, and the NVIDIA driver's pbuffer path fails to present | the software ladder now leads with **`swangle`** (ANGLE + SwiftShader, presents through D3D11/WARP), then `swiftshader`, `lavapipe`, `software` |
+
+And a safety net that needs no user action: after `sys.boot_completed`, `InstanceService` takes a
+`adb exec-out screencap -p` twice, 4 s apart. If both frames are flat (compressed PNG < 22 KB for
+a 1080×2400 screen — the signature of a black surface), the instance is switched to `swangle` and
+restarted once automatically. A healthy picture is never touched.
+
+### 3. `exited before Android finished booting` for a clean shutdown
+
+The emulator exited with code 0 (`stopRequested=False`); PICXY reported that as a crash. A code-0
+exit is now reported as *stopped* ("The emulator window was closed before Android finished
+booting"), only non-zero codes are crashes.
+
+### 4. Boot wait tells the truth
+
+`WaitForBootAsync` now asks `adb devices` for `emulator-<port>` instead of parsing the
+`adb connect` text (which reported nothing useful while the guest was still in the kernel), so the
+status bar shows: `emulator-5554 is online — Android is booting…` → `Android is ready.`
+
+Tests: **67/67** (5 new: snapshot detection + flags, `quickbootChoice.ini`, `EmulatorUiSettings`).
+
 ## 4j. The real cause of the 0xC0000005 — a missing `platform-tools` folder under the SDK root (alpha.44)
 
 After alpha.43 the accelerator finally worked (AEHD installed itself, `-accel on` was passed, the

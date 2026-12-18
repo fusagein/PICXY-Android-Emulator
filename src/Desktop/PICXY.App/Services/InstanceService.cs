@@ -176,16 +176,28 @@ public sealed class InstanceService
 
         if (!_services.Engine.IsSystemImageInstalled(version.SystemImagePackage))
         {
-            var installed = AndroidCatalog.Supported
+            var available = AndroidCatalog.Supported
                 .Where(v => _services.Engine.IsSystemImageInstalled(v.SystemImagePackage))
-                .Select(v => v.DisplayName)
                 .ToList();
-            var available = installed.Count == 0
-                ? "No system image is installed on this PC."
-                : "Installed here: " + string.Join(", ", installed) + ".";
-            throw new InvalidOperationException(
-                $"'{instance.Name}' is configured for {version.DisplayName}, but that system image is not installed. {available} " +
-                $"Press 'Configure' and pick an installed version, or install {version.DisplayName} from Diagnostics (~1.6 GB).");
+
+            if (available.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"'{instance.Name}' cannot start: no Android system image is installed on this PC yet. " +
+                    "Open Diagnostics and install one — the bundled engine normally provides Android 14.");
+            }
+
+            // Never dead-end on a version mismatch: the bundled engine ships Android 14, so a device
+            // saved with another release (older builds defaulted to Android 13) is moved to an image
+            // that actually exists here and starts. The switch is logged and shown in the device card.
+            var replacement = available.FirstOrDefault(v => v.Id == "android-14") ?? available[0];
+            _services.Logger.Info("Instances",
+                $"'{instance.Name}' was configured for {version.DisplayName}, whose image is not installed; switching it to {replacement.DisplayName} (installed) so it can start.");
+            BootProgress?.Invoke($"'{instance.Name}': {version.DisplayName} image is not installed — using {replacement.DisplayName} (bundled).");
+            instance.AndroidVersionId = replacement.Id;
+            version = replacement;
+            await _services.Store.SaveAsync(instance).ConfigureAwait(false);
+            InstanceStateChanged?.Invoke(instance);
         }
 
         var errors = instance.Validate();
@@ -291,6 +303,8 @@ public sealed class InstanceService
             if (attempt == candidates.Count - 1) break;   // last chance: keep it even if it dies
 
             // Wait a short while: a renderer that cannot be initialised kills the process almost at once.
+            // A renderer that DID initialise keeps a healthy process running (QEMU + the guest kernel);
+            // only a process that dies is retried, so a slow first cold boot is never interrupted.
             var alive = await WaitBrieflyAsync(instance.Id, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
             if (alive) break;
 
@@ -369,14 +383,33 @@ public sealed class InstanceService
             {
                 if (!_services.Emulators.IsRunning(instance.Id))
                 {
-                    MarkCrashed(instance, "The emulator process exited before Android finished booting." + EmulatorOutputHint(instance) + DescribeCrash(instance.Name));
+                    // A process that ended on its own with exit code 0 did not crash: it shut down
+                    // (window closed, console kill). Reporting that as a crash told the user Android
+                    // had died when it had simply been closed, so the two cases are distinguished.
+                    var code = LastExitCode(instance.Id);
+                    if (code == 0)
+                    {
+                        MarkStopped(instance, "The emulator window was closed before Android finished booting." + EmulatorOutputHint(instance));
+                    }
+                    else
+                    {
+                        MarkCrashed(instance, "The emulator process exited before Android finished booting." + EmulatorOutputHint(instance) + DescribeCrash(instance.Name));
+                    }
                     return;
                 }
-                var connect = await _services.Adb.ConnectAsync(serial).ConfigureAwait(false);
-                if (connect.Combined.Contains("connected", StringComparison.OrdinalIgnoreCase) &&
-                    !connect.Combined.Contains("cannot", StringComparison.OrdinalIgnoreCase) &&
-                    !connect.Combined.Contains("refused", StringComparison.OrdinalIgnoreCase))
-                    break;
+                // "adb connect" only succeeds once the guest's adbd is listening, i.e. the kernel and
+                // init are up. Ask adb devices for the real state instead of parsing the connect text:
+                // the emulator's own adb bridge already registers emulator-<port> when adbd starts.
+                try
+                {
+                    var devices = await _services.Adb.GetDevicesAsync().ConfigureAwait(false);
+                    if (devices.Any(d => string.Equals(d.Serial, serial, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        BootProgress?.Invoke($"Instance '{instance.Name}': {serial} is online — Android is booting…");
+                        break;
+                    }
+                }
+                catch { /* adb may not be ready yet */ }
                 await Task.Delay(2000).ConfigureAwait(false);
             }
 
@@ -396,11 +429,85 @@ public sealed class InstanceService
                 InstanceStateChanged?.Invoke(instance);
                 InstancesChanged?.Invoke();
                 BootProgress?.Invoke($"Instance '{instance.Name}': Android is ready.");
+
+                // Self-healing picture: the Android UI is up (boot completed) but the emulator window
+                // can still be black when the host GL/Vulkan path failed to present frames
+                // ("Software OpenGL failed", "wglReleasePbufferDC failed", UpdateLayeredWindowIndirect).
+                // A screencap goes straight through the guest framebuffer, so it tells the host
+                // renderer apart from the guest: if the PNG is essentially one colour the window is
+                // not showing Android, and the next start is moved to the software renderer.
+                _ = Task.Run(() => CheckPictureAsync(instance, serial));
             }
         }
         catch (Exception ex)
         {
             _services.Logger.Error("Instances", $"Boot wait failed for '{instance.Name}'", ex);
+        }
+    }
+
+    /// <summary>
+    /// Booted-but-black detector. Runs once per successful boot, 6 s after sys.boot_completed.
+    /// A screenshot that is 99 % a single colour (pure black, typical of a dead host GL surface)
+    /// switches the instance to the next software renderer so the following start shows Android,
+    /// and tells the user in the log instead of leaving them in front of a black rectangle.
+    /// </summary>
+    private async Task CheckPictureAsync(Instance instance, string serial)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(6)).ConfigureAwait(false);
+            if (!_services.Emulators.IsRunning(instance.Id)) return;
+            var first = await _services.Adb.CaptureScreenshotAsync(serial).ConfigureAwait(false);
+            if (first is null || first.Length < 1000) return;
+
+            // Cheap uniformity test on the compressed PNG payload: a flat-colour frame (the black
+            // rectangle users see when the host GL/Vulkan surface never receives the guest frames)
+            // compresses to a tiny file, whereas a real Android frame (status bar, nav bar, wallpaper,
+            // glyphs) is far larger. 1080x2400 real content is hundreds of KB, a flat frame a few KB.
+            var flat = first.Length < 22_000;
+            if (flat)
+            {
+                // One flat frame can be a transient (screen-off, a transition). Sample again 4 s later
+                // and only act when the picture is still flat, so a healthy device is never restarted.
+                await Task.Delay(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+                if (!_services.Emulators.IsRunning(instance.Id)) return;
+                var second = await _services.Adb.CaptureScreenshotAsync(serial).ConfigureAwait(false);
+                flat = second is not null && second.Length < 22_000;
+                _services.Logger.Info("Instances", $"'{instance.Name}' picture check: screencap {first.Length} B then {second?.Length ?? 0} B ({(flat ? "flat/black frame twice" : "real content on the second sample")}).");
+            }
+            else
+            {
+                _services.Logger.Info("Instances", $"'{instance.Name}' picture check: screencap {first.Length} bytes (real content).");
+            }
+            if (!flat) return;
+
+            var current = RendererArgument(instance);
+            // Only a host/auto renderer is to blame: with a software renderer already in use the
+            // picture problem is not the renderer, and switching again would just loop.
+            if (current is not ("auto" or "host")) return;
+
+            // swangle (ANGLE + SwiftShader) presents through D3D11/WARP and is the most reliable way to
+            // get the guest picture onto a Windows desktop; swiftshader is the fallback ladder entry.
+            var next = EmulatorProcessManager.SoftwareRenderers.FirstOrDefault(r => r == "swangle")
+                       ?? EmulatorProcessManager.SoftwareRenderers.FirstOrDefault();
+            if (next is null) return;
+
+            _services.Logger.Warn("Instances", $"'{instance.Name}' booted but the window shows a flat frame with renderer '{current}' — switching to '{next}' and restarting the emulator once.");
+            BootProgress?.Invoke($"'{instance.Name}': the picture was black with '{current}'. Restarting with the '{next}' renderer…");
+            instance.GpuMode = next switch
+            {
+                "host" => GpuMode.Host,
+                "swangle" => GpuMode.AngleIndirect,
+                _ => GpuMode.SwiftShader
+            };
+            await _services.Store.SaveAsync(instance).ConfigureAwait(false);
+            InstanceStateChanged?.Invoke(instance);
+            await Task.Delay(500).ConfigureAwait(false);
+            await RestartAsync(instance).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Warn("Instances", $"Picture check failed for '{instance.Name}': {ex.Message}");
         }
     }
 
@@ -459,6 +566,19 @@ public sealed class InstanceService
 
         try { lock (_lastExitCode) _lastExitCode[info.InstanceId] = info.ExitCode; } catch { /* diagnostic only */ }
         if (info.ExitCode is int exitCode) _services.Logger.Info("Instances", $"'{instance.Name}' process exited with code {exitCode}.");
+        _ = _services.Store.SaveAsync(instance);
+        InstanceStateChanged?.Invoke(instance);
+        InstancesChanged?.Invoke();
+    }
+
+    /// <summary>Marks an instance whose emulator process ended on its own with a clean exit code.</summary>
+    private void MarkStopped(Instance instance, string message)
+    {
+        instance.Status = InstanceStatus.Stopped;
+        instance.ProcessId = null;
+        instance.StartedUtc = null;
+        instance.LastError = null;
+        _services.Logger.Info("Instances", $"'{instance.Name}': {message}");
         _ = _services.Store.SaveAsync(instance);
         InstanceStateChanged?.Invoke(instance);
         InstancesChanged?.Invoke();

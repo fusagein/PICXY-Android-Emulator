@@ -59,6 +59,17 @@ public sealed class AvdConfigWriter
         // Preserve emulator-generated state (encryption keys, snapshots, userdata) by only regenerating config.ini.
         var config = BuildConfig(instance, version, avdDir);
         File.WriteAllText(Path.Combine(avdDir, "config.ini"), config, new UTF8Encoding(false));
+
+        // The launcher reads <avd>/quickbootChoice.ini on every start. PICXY never created it, so the
+        // log carried "Failed to process .ini file ...\quickbootChoice.ini for reading." on every
+        // boot. The file holds one boolean: saveOnExit (android/snapshot/Quickboot.cpp). Write it
+        // explicitly: quick boot on -> save on exit; cold-boot-on-exit or quick boot off -> don't.
+        var saveOnExit = instance.QuickBoot && !instance.ColdBootOnExit;
+        var choicePath = Path.Combine(avdDir, "quickbootChoice.ini");
+        // Format: plain key=value, no section header - android::base::IniFile skips lines that do
+        // not start with a key character, so a "[General]" line would be ignored.
+        if (!File.Exists(choicePath))
+            File.WriteAllText(choicePath, $"saveOnExit={(saveOnExit ? "true" : "false")}\n", new UTF8Encoding(false));
     }
 
     private string BuildConfig(Instance instance, AndroidVersion version, string avdDir)
