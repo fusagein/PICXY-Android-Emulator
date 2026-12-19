@@ -25,6 +25,13 @@ public sealed class InstanceService
     public event Action? InstancesChanged;
     public event Action<Instance>? InstanceStateChanged;
     public event Action<string>? BootProgress;   // human-readable progress lines
+    /// <summary>
+    /// Fired the moment the emulator process exists (first successful launch, before the 15 s
+    /// renderer-liveness wait). The PICXY frame is created off this event so the emulator's own raw
+    /// window is claimed and hidden within one frame of appearing instead of after the renderer
+    /// ladder has settled — which is what left two windows on screen for the first seconds.
+    /// </summary>
+    public event Action<Instance>? EmulatorLaunched;
     public event Action<Guid, InstanceTelemetry>? TelemetryUpdated;
 
     public IReadOnlyList<Instance> Instances
@@ -293,6 +300,11 @@ public sealed class InstanceService
             lastRenderer = gpu ?? RendererArgument(instance);
             result = await _services.Emulators.StartAsync(instance, _services.Engine.EmulatorExecutable, gpuOverride: gpu).ConfigureAwait(false);
             if (!result.Success) break;
+
+            // Publish the pid immediately: the frame needs it to find and hide the emulator's own
+            // window. Waiting until after the liveness check below left that window on screen.
+            instance.ProcessId = result.ProcessId;
+            EmulatorLaunched?.Invoke(instance);
 
             if (attempt == candidates.Count - 1) break;   // last chance: keep it even if it dies
 

@@ -260,6 +260,44 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4q. Two emulators still opening — the race, and claiming the window at birth (alpha.51)
+
+Screenshot after alpha.50: the PICXY frame on the left (loader at "Starting the emulator engine…")
+and **beside it** the raw "Android Emulator - picxy_…:5554" window with its Qt toolbar, showing
+"the Emulator is starting from scratch". So the frame existed, the loader worked — but the raw
+window was never claimed. Three independent root causes, all removed:
+
+### 1. The frame was created ~15 s after the emulator process
+`InstanceStateChanged(Starting)` fires before `StartAsync`; the next `InstanceStateChanged` carrying
+`ProcessId` fires only after the renderer-liveness ladder (`WaitBrieflyAsync(15 s)` per candidate).
+The frame therefore had **no pid** for the first seconds — `Follow()` returned immediately and could
+not look for the emulator window at all; and once a pid appeared, the renderer ladder could replace
+it with another attempt's process. Meanwhile the emulator's own window sat on screen.
+**Fix:** `InstanceService` now raises `EmulatorLaunched` the *instant* a process exists (pid assigned
+right after `StartAsync`, before the liveness wait), and `MainWindow` builds the frame off that
+event. The frame's first `Follow()` runs in the constructor.
+
+### 2. Window lookup was gated behind the process tree
+`FindEmulatorWindowFor` required the window's owning process to be in `Pids(pid)`, and `Pids` was
+cached for 10 s keyed by nothing. On a first boot the QEMU child may not be enumerated under the
+launcher pid yet — and a stale cache kept the search blind.
+**Fix:** the search is now three rungs, most reliable first: (1) any window whose title carries the
+AVD name (`picxy_<id>`), **across all processes**; (2) the largest visible window in the process
+tree; (3) any window titled "Android Emulator". The PID set is re-enumerated every 3 s and is keyed
+to the root pid so a changed process invalidates it.
+
+### 3. The window could re-show itself, and could be left behind when the frame moved
+* Hiding once is not enough — Qt shows its window when the guest starts drawing. The frame now
+  re-hides the emulator window on **every 120 ms tick** until Android reports `sys.boot_completed`,
+  so it cannot appear beside the loader at any moment. `SW_HIDE` is re-asserted, never `SetParent`.
+* The docked emulator window is a separate top-level window (required for OpenGL; WS_CHILD renders
+  black), so `AppWindow.Changed` (position/size/presenter) and `Activated` now call `PositionDocked`
+  — previously moving or resizing the frame left the device window behind.
+* Reveal is explicit: `ShowWindow(SW_SHOW)` → `SetWindowPos(SWP_FRAMECHANGED | SWP_SHOWWINDOW)` →
+  `PositionDocked()`, and a missing window at that point is logged instead of silently ignored.
+
+The frame title also strips a legacy `PICXY · ` prefix if one was ever stored on the instance.
+
 ## 4p. Black frame again, raw-window flash, lag at start, and the loading screen (alpha.50)
 
 Report after alpha.49, with the frame screenshot: the frame opened, the raw emulator window flashed

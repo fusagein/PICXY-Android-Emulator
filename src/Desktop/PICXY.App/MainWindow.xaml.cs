@@ -52,6 +52,7 @@ public sealed partial class MainWindow : Window
 
         _services.Instances.InstancesChanged += () => DispatcherQueue.TryEnqueue(RefreshShellIndicators);
         _services.Instances.InstanceStateChanged += instance => DispatcherQueue.TryEnqueue(() => SyncEmulatorFrame(instance));
+        _services.Instances.EmulatorLaunched += instance => DispatcherQueue.TryEnqueue(() => SyncEmulatorFrame(instance));
         _services.Instances.BootProgress += message => DispatcherQueue.TryEnqueue(() => StatusBarText.Text = message);
 
         // WinUI 3 Window has no Loaded event; the root Grid does.

@@ -58,6 +58,7 @@ public sealed class EmulatorFrameWindow : Window
     private IntPtr _emulatorHwnd;
     private IntPtr _toolbarHwnd;
     private HashSet<int> _pids = [];
+    private int _pidsRoot;
     private DateTimeOffset _pidsAt = DateTimeOffset.MinValue;
     private bool _docked;
     private bool _booted;
@@ -76,7 +77,7 @@ public sealed class EmulatorFrameWindow : Window
         _instance = instance;
         _avdName = AvdConfigWriter.AvdName(instance);
 
-        Title = instance.Name;
+        Title = CleanName(instance.Name);
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
@@ -102,10 +103,25 @@ public sealed class EmulatorFrameWindow : Window
 
         _services.Instances.BootProgress += OnBootProgress;
 
+        _host.Loaded += (_, _) => PositionDocked();
+
+        // The emulator window is a separate top-level window placed over the content host, so every
+        // frame move / resize / restore must carry it along or it would be left behind on screen.
+        AppWindow.Changed += (_, args) =>
+        {
+            if (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange)
+                DispatcherQueue.TryEnqueue(PositionDocked);
+        };
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated) PositionDocked();
+        };
+
         _timer = DispatcherQueue.CreateTimer();
-        _timer.Interval = TimeSpan.FromMilliseconds(500);
+        _timer.Interval = TimeSpan.FromMilliseconds(120);
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
+        Follow();   // claim the emulator window before the first frame is even composited
     }
 
     // ── Content ────────────────────────────────────────────────────────────────────
@@ -138,7 +154,7 @@ public sealed class EmulatorFrameWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         });
 
-        _title.Text = _instance.Name;
+        _title.Text = CleanName(_instance.Name);
         _title.Style = (Style)Application.Current.Resources["PicxyBodyText"];
         _title.VerticalAlignment = VerticalAlignment.Center;
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -235,7 +251,7 @@ public sealed class EmulatorFrameWindow : Window
 
         stack.Children.Add(new TextBlock
         {
-            Text = _instance.Name,
+            Text = CleanName(_instance.Name),
             Style = (Style)Application.Current.Resources["PicxySubtitleText"],
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
@@ -416,47 +432,68 @@ public sealed class EmulatorFrameWindow : Window
         await Task.Delay(420);
 
         _loader.Visibility = Visibility.Collapsed;
-        _services.Logger.Info("EmulatorFrame", $"'{_instance.Name}' reached the home screen; showing the device inside the frame.");
-
-        if (_emulatorHwnd != IntPtr.Zero && IsWindow(_emulatorHwnd))
-        {
-            Dock();
-            ShowWindow(_emulatorHwnd, SW_SHOW);
-            PositionDocked();
-        }
+        _services.Logger.Info("EmulatorFrame", $"'{_instance.Name}' reached the home screen; revealing the device inside the frame.");
+        Reveal();
     }
 
     // ── Window discovery / docking ─────────────────────────────────────────────────
 
+    /// <summary>
+    /// Brings the frame in line with the emulator process. Runs on a fast timer, but the expensive
+    /// work (walking every process) only happens while the emulator window has not been found yet;
+    /// after that it is one cheap "is the window still borderless and owned" check.
+    /// </summary>
     private void Follow()
     {
         if (_instance.ProcessId is not { } pid) return;
 
         if (_emulatorHwnd != IntPtr.Zero && !IsWindow(_emulatorHwnd))
         {
+            _services.Logger.Info("EmulatorFrame", "Emulator window disappeared; releasing the frame's claim on it.");
             _emulatorHwnd = IntPtr.Zero;
+            _toolbarHwnd = IntPtr.Zero;
             _docked = false;
+            return;
         }
 
         if (_emulatorHwnd == IntPtr.Zero)
         {
-            // While Android boots the emulator's own window must never flash on screen: the very
-            // first moment it is found it is hidden, before anything else is done to it.
             _emulatorHwnd = FindEmulatorWindowFor(pid);
             if (_emulatorHwnd == IntPtr.Zero) return;
 
+            // Hide the emulator's own window the very first moment it exists so it never appears as a
+            // raw Windows window beside the PICXY frame.
             ShowWindow(_emulatorHwnd, SW_HIDE);
+            if (GetWindowRect(_emulatorHwnd, out var rect))
+            {
+                var w = Math.Clamp(rect.Right - rect.Left, 320, 2000);
+                var h = Math.Clamp(rect.Bottom - rect.Top, 320, 1200);
+                AppWindow.Resize(new SizeInt32(w + 52, h + 40));
+            }
             _toolbarHwnd = FindToolbarWindow(Pids(pid), _emulatorHwnd);
-            if (_toolbarHwnd != IntPtr.Zero) ShowWindow(_toolbarHwnd, SW_HIDE);
-            Dock();
-            if (_booted) { ShowWindow(_emulatorHwnd, SW_SHOW); PositionDocked(); }
-            return;
+            _services.Logger.Info("EmulatorFrame", $"Emulator window 0x{_emulatorHwnd.ToInt64():X} found, hidden and claimed by the frame.");
         }
 
-        if (_toolbarHwnd != IntPtr.Zero && IsWindow(_toolbarHwnd) && IsWindowVisible(_toolbarHwnd))
-            ShowWindow(_toolbarHwnd, SW_HIDE);
+        // The stock Qt toolbar strip is never allowed to show.
+        if (_toolbarHwnd != IntPtr.Zero && IsWindow(_toolbarHwnd))
+        {
+            if (IsWindowVisible(_toolbarHwnd)) ShowWindow(_toolbarHwnd, SW_HIDE);
+        }
+        else if (_toolbarHwnd == IntPtr.Zero && !_booted)
+        {
+            _toolbarHwnd = FindToolbarWindow(Pids(pid), _emulatorHwnd);
+            if (_toolbarHwnd != IntPtr.Zero) ShowWindow(_toolbarHwnd, SW_HIDE);
+        }
 
-        // Qt can restore its caption when it changes state; re-apply the borderless style.
+        if (!_docked) Dock();
+
+        // Until Android is up the emulator window is simply kept hidden — re-hiding it on every
+        // tick beats Qt's own schedule for showing it again.
+        if (!_booted && IsWindowVisible(_emulatorHwnd)) ShowWindow(_emulatorHwnd, SW_HIDE);
+
+        // Qt occasionally restores its own frame (theme change, DPI change, restore-from-minimise).
+        // Re-apply the borderless style; leaving the emulator visible and undocked would mean a
+        // second window on screen, which is exactly what PICXY must never allow.
         if (_docked)
         {
             var style = GetWindowLongPtr(_emulatorHwnd, GWL_STYLE).ToInt64();
@@ -465,14 +502,17 @@ public sealed class EmulatorFrameWindow : Window
                 style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
                 style |= WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
                 SetWindowLongPtr(_emulatorHwnd, GWL_STYLE, new IntPtr(style));
+                SetWindowPos(_emulatorHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
         }
     }
 
     /// <summary>
-    /// Strips the emulator's Windows frame and makes this frame its owner. The emulator keeps its own
-    /// top-level window (so its OpenGL surface keeps rendering) but has no caption bar, no border and
-    /// no taskbar entry of its own; it is placed over the frame's content host on every resize.
+    /// Takes the emulator window's Windows frame away and makes the PICXY frame its owner.
+    /// WS_CHILD re-parenting is deliberately NOT used: the emulator presents through OpenGL /
+    /// gfxstream into its own swap chain and a cross-process child of a WinUI 3 window renders
+    /// black. As an owned top-level window without caption/border it renders normally and is still
+    /// visually nothing but the content area of the PICXY frame.
     /// </summary>
     private void Dock()
     {
@@ -480,21 +520,14 @@ public sealed class EmulatorFrameWindow : Window
         try
         {
             var style = GetWindowLongPtr(_emulatorHwnd, GWL_STYLE).ToInt64();
-            style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
+            style &= ~(WS_CHILD | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
             style |= WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
             SetWindowLongPtr(_emulatorHwnd, GWL_STYLE, new IntPtr(style));
 
             var frameHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             SetWindowLongPtr(_emulatorHwnd, GWLP_HWNDPARENT, frameHwnd);
             _docked = true;
-
-            if (GetWindowRect(_emulatorHwnd, out var rect))
-            {
-                var w = Math.Clamp(rect.Right - rect.Left, 320, 2000);
-                var h = Math.Clamp(rect.Bottom - rect.Top, 320, 1200);
-                AppWindow.Resize(new SizeInt32(w + 52, h + 40));
-            }
-            _services.Logger.Info("EmulatorFrame", $"Emulator window 0x{_emulatorHwnd.ToInt64():X} docked (borderless, owned by the frame).");
+            _services.Logger.Info("EmulatorFrame", "Emulator window is now borderless and owned by the PICXY frame.");
         }
         catch (Exception ex)
         {
@@ -503,14 +536,28 @@ public sealed class EmulatorFrameWindow : Window
         }
     }
 
+    /// <summary>Android is up: place the emulator over the content host and make it fully opaque.</summary>
+    private void Reveal()
+    {
+        if (_emulatorHwnd == IntPtr.Zero || !IsWindow(_emulatorHwnd))
+        {
+            _services.Logger.Warn("EmulatorFrame", "Android booted but the emulator window is not available to reveal; the device keeps its own window.");
+            return;
+        }
+        if (!_docked) Dock();
+        ShowWindow(_emulatorHwnd, SW_SHOW);
+        PositionDocked();
+        SetWindowPos(_emulatorHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        PositionDocked();
+    }
+
     private void PositionDocked()
     {
         if (_emulatorHwnd == IntPtr.Zero || !IsWindow(_emulatorHwnd) || !_docked) return;
         if (AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized) return;
         try
         {
-            var transform = _host.TransformToVisual(null);
-            var origin = transform.TransformPoint(new Windows.Foundation.Point(0, 0));
+            var origin = _host.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
             var w = Math.Max(1, (int)Math.Round(_host.ActualWidth));
             var h = Math.Max(1, (int)Math.Round(_host.ActualHeight));
             if (w <= 1 || h <= 1) return;
@@ -523,7 +570,8 @@ public sealed class EmulatorFrameWindow : Window
             var pw = (int)Math.Round(w * scale);
             var ph = (int)Math.Round(h * scale);
             MoveWindow(_emulatorHwnd, point.X, point.Y, pw, ph, true);
-            SetWindowPos(_emulatorHwnd, HWND_TOP, point.X, point.Y, pw, ph, SWP_NOACTIVATE | (_booted ? SWP_SHOWWINDOW : 0));
+            SetWindowPos(_emulatorHwnd, HWND_TOP, point.X, point.Y, pw, ph,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         }
         catch { /* layout not ready */ }
     }
@@ -540,11 +588,18 @@ public sealed class EmulatorFrameWindow : Window
             style |= WS_CAPTION | WS_THICKFRAME | WS_VISIBLE | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
             SetWindowLongPtr(_emulatorHwnd, GWL_STYLE, new IntPtr(style));
             SetWindowLongPtr(_emulatorHwnd, GWLP_HWNDPARENT, IntPtr.Zero);
-            SetWindowPos(_emulatorHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            SetWindowPos(_emulatorHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         }
         catch { /* process may already be gone */ }
         _docked = false;
         _emulatorHwnd = IntPtr.Zero;
+    }
+
+    /// <summary>The frame (and the taskbar button) keep the app's own icon.</summary>
+    private static string CleanName(string name)
+    {
+        var trimmed = (name ?? string.Empty).Trim();
+        return trimmed.StartsWith("PICXY · ", StringComparison.Ordinal) ? trimmed["PICXY · ".Length..] : trimmed;
     }
 
     // ── Process / window lookup ────────────────────────────────────────────────────
@@ -552,7 +607,8 @@ public sealed class EmulatorFrameWindow : Window
     /// <summary>Process ids that can own the display window, cached for 5 seconds.</summary>
     private HashSet<int> Pids(int rootPid)
     {
-        if (_pids.Count > 0 && DateTimeOffset.UtcNow - _pidsAt < TimeSpan.FromSeconds(10)) return _pids;
+        if (_pids.Count > 0 && _pidsRoot == rootPid && DateTimeOffset.UtcNow - _pidsAt < TimeSpan.FromSeconds(3)) return _pids;
+        _pidsRoot = rootPid;
         var pids = new HashSet<int> { rootPid };
         try
         {
@@ -581,20 +637,29 @@ public sealed class EmulatorFrameWindow : Window
     /// </summary>
     private IntPtr FindEmulatorWindowFor(int pid)
     {
-        var pids = Pids(pid);
-        IntPtr byTitle = IntPtr.Zero, byTree = IntPtr.Zero;
-        long treeArea = 0;
+        // 1) The emulator window's title always carries the AVD name. Look for it system-wide — the
+        //    window belongs to the QEMU child process and, on the very first start, even before the
+        //    parent/child relationship is visible to us.
+        IntPtr byTitle = IntPtr.Zero;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            var title = new StringBuilder(512);
+            _ = GetWindowText(hwnd, title, title.Capacity);
+            if (title.ToString().Contains(_avdName, StringComparison.OrdinalIgnoreCase)) { byTitle = hwnd; return false; }
+            return true;
+        }, IntPtr.Zero);
+        if (byTitle != IntPtr.Zero) return byTitle;
 
+        // 2) The largest visible window in the emulator's process tree.
+        var pids = Pids(pid);
+        IntPtr byTree = IntPtr.Zero;
+        long treeArea = 0;
         EnumWindows((hwnd, _) =>
         {
             if (!IsWindowVisible(hwnd)) return true;
             GetWindowThreadProcessId(hwnd, out var owner);
             if (!pids.Contains(owner)) return true;
-
-            var title = new StringBuilder(512);
-            _ = GetWindowText(hwnd, title, title.Capacity);
-            if (title.ToString().Contains(_avdName, StringComparison.OrdinalIgnoreCase)) { byTitle = hwnd; return false; }
-
             if (GetWindowRect(hwnd, out var rect))
             {
                 var area = (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top);
@@ -602,11 +667,9 @@ public sealed class EmulatorFrameWindow : Window
             }
             return true;
         }, IntPtr.Zero);
-
-        if (byTitle != IntPtr.Zero) return byTitle;
         if (byTree != IntPtr.Zero && treeArea > 20_000) return byTree;
 
-        // The window may also be owned by a different process when the emulator is still starting.
+        // 3) Last resort: any window titled "Android Emulator".
         IntPtr byName = IntPtr.Zero;
         EnumWindows((hwnd, _) =>
         {
@@ -867,6 +930,8 @@ public sealed class EmulatorFrameWindow : Window
     private const int WS_SYSMENU = 0x00080000;
     private const int WS_MINIMIZEBOX = 0x00020000;
     private const int WS_MAXIMIZEBOX = 0x00010000;
+    private const int WS_CHILD = 0x40000000;
+    private const uint SWP_FRAMECHANGED = 0x0020;
     private const int SW_HIDE = 0;
     private const int SW_SHOW = 5;
     private const uint SWP_NOSIZE = 0x0001;
