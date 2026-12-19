@@ -260,6 +260,59 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4p. Black frame again, raw-window flash, lag at start, and the loading screen (alpha.50)
+
+Report after alpha.49, with the frame screenshot: the frame opened, the raw emulator window flashed
+for a few seconds under its own odd title and disappeared, the frame stayed **black**, the machine
+lagged while starting, and there was no loading screen — the user asked for a proper 0→100 loader
+without percentage numbers (a "prompt-like" animated one).
+
+### 1. Why it was black — WS_CHILD re-parenting was the wrong tool
+
+alpha.49 "embedded" the emulator with `WS_CHILD` + `SetParent(frame)`. The emulator renders through
+gfxstream/OpenGL into a swap chain it owns and Qt rebuilds its window on state changes; a
+cross-process child of a WinUI 3 window (DirectComposition) is not a supported host — the child
+window was created but nothing was presented: the black rectangle in the screenshot.
+
+**Fix:** the emulator keeps its **own top-level window**. It is only stripped of its Win32 frame
+(`WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU` removed), made *owned* by
+the frame (`GWLP_HWNDPARENT`), and placed exactly over the frame's content host on every resize.
+GL surface renders as it always did; there is no Windows title bar or border, and no second window
+is visible.
+
+### 2. Why a raw window with an odd name flashed and disappeared
+
+`EmulatorFrameWindow` only looked for the display window *after* the boot milestones started, so the
+emulator's own window existed on screen for a few seconds first. It is now hidden the very first
+time it is found (`ShowWindow(SW_HIDE)`), before docking, and stays hidden until Android reports
+`sys.boot_completed` (instance status Running). The stock Qt toolbar strip is hidden in the same tick.
+
+### 3. Lag at start
+
+Two causes removed:
+* `_host.LayoutUpdated` was subscribed to reposition the emulator window — that event fires on every
+  layout pass and ran the Win32 placement hundreds of times per second while the guest booted. The
+  positioned-owner pattern needs only `SizeChanged`.
+* `PollTelemetryAsync` sampled every instance in `Starting` too — i.e. `SampleProcess` plus
+  `adb shell dumpsys SurfaceFlinger` while the guest was still starting services. It now samples
+  only `Running` instances.
+
+### 4. PICXY loading screen (0→100, animated, no numbers)
+
+While Android boots, the frame shows a PICXY loader instead of the guest picture:
+* the brand mark in a card, with a slow opacity pulse (a "prompt-like" breathing);
+* the device name;
+* a 4 px progress bar eased toward the real milestone (never a jumpy fake). The percentage label is
+  **not** a number: it is an animated three-dot ellipsis (`·`, `· ·`, `· · ·`) so the bar carries the
+  progress without numeric text, as asked;
+* a step line from real `BootProgress` events (engine → ADB waiting → Android booting → Ready) plus
+  the honest note "first boot can take a minute";
+* at `Running` the bar reaches 100 %, holds ~0.4 s, the loader collapses and the emulator window is
+  shown borderless inside the frame. The rail buttons stay disabled until that moment.
+
+### Title bar
+The frame shows only the user's device name (a small device glyph is kept); the "PICXY" word is gone.
+
 ## 4o. Black frame, two windows, clipped settings, dead shared folder (alpha.49)
 
 After alpha.48 the frame window appeared but the emulator was black, two emulator windows were on

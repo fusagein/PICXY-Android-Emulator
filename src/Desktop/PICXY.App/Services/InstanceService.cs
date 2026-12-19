@@ -698,7 +698,11 @@ public sealed class InstanceService
         _telemetryBusy = true;
         try
         {
-            var running = Instances.Where(i => i.ProcessId is not null && i.Status is InstanceStatus.Running or InstanceStatus.Starting).ToList();
+            // Only fully booted devices are sampled. While a device is Starting, the emulator needs
+            // every CPU cycle for the guest kernel/service start-up; polling it there was measurably
+            // adding to startup lag. The 1.5 s initial delay + 1 s cadence above still keeps a
+            // just-booted device's numbers fresh within a second of becoming Running.
+            var running = Instances.Where(i => i.ProcessId is not null && i.Status == InstanceStatus.Running).ToList();
             foreach (var instance in running)
             {
                 var pid = instance.ProcessId!.Value;
