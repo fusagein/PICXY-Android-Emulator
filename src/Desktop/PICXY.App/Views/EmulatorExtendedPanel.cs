@@ -36,7 +36,7 @@ public sealed class EmulatorExtendedPanel
 
     private FrameworkElement Build()
     {
-        var root = new StackPanel { Spacing = 14, MinWidth = 520 };
+        var root = new StackPanel { Spacing = 14, MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
 
         root.Children.Add(new TextBlock
         {
@@ -121,7 +121,7 @@ public sealed class EmulatorExtendedPanel
         root.Children.Add(_status);
         root.Children.Add(new ScrollViewer
         {
-            MaxHeight = 160,
+            MaxHeight = 220,
             Content = _output
         });
         return root;
@@ -147,27 +147,26 @@ public sealed class EmulatorExtendedPanel
         };
     }
 
+    /// <summary>
+    /// One control row, laid out in TWO lines so nothing is ever squeezed: title + hint on the first
+    /// line, input + action button below. The old single-line grid (150 px label + input + button in
+    /// a 520 px dialog) clipped the buttons, which is what the user saw as a broken settings menu.
+    /// </summary>
     private FrameworkElement Row(string title, string hint, FrameworkElement? input, string buttonText, Func<TextBox, Task>? action)
     {
-        var grid = new Grid { ColumnSpacing = 10 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var stack = new StackPanel { Spacing = 6 };
 
-        var label = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        var label = new StackPanel { Spacing = 1 };
         label.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["PicxyBodyText"], Foreground = (Brush)Application.Current.Resources["PicxyWhitePrimaryBrush"] });
         label.Children.Add(new TextBlock { Text = hint, Style = (Style)Application.Current.Resources["PicxyCaptionText"], TextWrapping = TextWrapping.Wrap });
-        grid.Children.Add(label);
+        stack.Children.Add(label);
 
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         if (input is not null)
         {
+            input.Width = 220;
             input.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(input, 1);
-            grid.Children.Add(input);
-        }
-        else
-        {
-            Grid.SetColumn(new Border { Height = 1 }, 1);
+            controls.Children.Add(input);
         }
 
         var button = new Button
@@ -195,9 +194,9 @@ public sealed class EmulatorExtendedPanel
                 }
             };
         }
-        Grid.SetColumn(button, 2);
-        grid.Children.Add(button);
-        return grid;
+        controls.Children.Add(button);
+        stack.Children.Add(controls);
+        return stack;
     }
 
     private TextBox TextBox(string value) => new()

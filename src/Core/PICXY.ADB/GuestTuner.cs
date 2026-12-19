@@ -167,6 +167,44 @@ public sealed class GuestTuner
         }
     }
 
+    /// <summary>
+    /// Applies the device identity the user picked (Pixel 8 / Xiaomi 14 / Galaxy S24).
+    ///
+    /// The emulator's "-prop" option only accepts <c>qemu.*</c> names, so <c>ro.product.model</c>
+    /// cannot be set from the command line (it aborts the emulator). What CAN be changed from the
+    /// guest is the device name shown by Android (Settings → About device → Device name, Bluetooth,
+    /// casting): <c>settings put global device_name</c> and <c>bluetooth_name</c>. A full
+    /// Build.MODEL change needs a modified system image.
+    /// </summary>
+    public async Task<bool> ApplyIdentityAsync(string serial, CancellationToken ct = default)
+    {
+        try
+        {
+            var model = await _adb.ShellAsync(serial, "getprop", "ro.product.model").ConfigureAwait(false);
+            var current = model.StandardOutput.Trim();
+            if (string.IsNullOrWhiteSpace(current)) return false;
+            // Nothing to do when the guest already carries the requested name.
+            var settings = await _adb.ShellAsync(serial, "settings", "get", "global", "device_name").ConfigureAwait(false);
+            var existing = settings.StandardOutput.Trim();
+
+            var wanted = PendingIdentityName;
+            if (string.IsNullOrWhiteSpace(wanted) || string.Equals(existing, wanted, StringComparison.Ordinal)) return true;
+
+            await _adb.ShellAsync(serial, "settings", "put", "global", "device_name", wanted).ConfigureAwait(false);
+            await _adb.ShellAsync(serial, "settings", "put", "secure", "bluetooth_name", wanted).ConfigureAwait(false);
+            _log("Info", $"GuestTuner: '{serial}' device name → '{wanted}'.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log("Debug", $"GuestTuner: identity failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Model name the caller wants this guest to present (set before ApplyIdentityAsync).</summary>
+    public string? PendingIdentityName { get; set; }
+
     private async Task<bool> PutAsync(string serial, string ns, string key, string value)
     {
         try

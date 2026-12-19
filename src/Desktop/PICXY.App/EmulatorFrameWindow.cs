@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -6,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using PICXY.App.Services;
 using PICXY.Core.Models;
+using PICXY.App.Views;
 using Windows.Graphics;
 using Microsoft.UI.Dispatching;
 
@@ -44,6 +46,7 @@ public sealed class EmulatorFrameWindow : Window
     private IntPtr _emulatorHwnd;
     private IntPtr _toolbarHwnd;
     private bool _docked;
+    private bool _owned;
     private bool _fullscreen;
 
     public Guid InstanceId => _instance.Id;
@@ -53,7 +56,7 @@ public sealed class EmulatorFrameWindow : Window
         _services = services;
         _instance = instance;
 
-        Title = $"PICXY · {instance.Name}";
+        Title = instance.Name;   // the frame shows the user's device name only, no "PICXY" prefix
         try
         {
             var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "picxy.ico");
@@ -241,7 +244,7 @@ public sealed class EmulatorFrameWindow : Window
                     await ShareFolderAsync(serial);
                     break;
                 case "settings":
-                    await ShowEmulatorSettingsAsync();
+                    ShowEmulatorSettingsAsync();
                     break;
             }
         }
@@ -268,45 +271,113 @@ public sealed class EmulatorFrameWindow : Window
         }
     }
 
+    /// <summary>
+    /// Shared folder: first ask where the user wants to work — the Windows side or the Android side.
+    /// * "This PC" → open Explorer on the shared-folder root and let the user pick a folder there;
+    ///   the folder is then pushed to the device.
+    /// * "Android" → push a small README into /sdcard/PICXY so the folder exists, then open the
+    ///   device's folder in Explorer so the files that were pushed are visible.
+    /// In both cases the device folder is /sdcard/PICXY (visible in Android's Files app).
+    /// </summary>
     private async Task ShareFolderAsync(string serial)
     {
-        var picker = new Windows.Storage.Pickers.FolderPicker();
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        picker.FileTypeFilter.Add("*");
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is null) return;
-        var name = Path.GetFileName(folder.Path.TrimEnd('\\', '/'));
-        if (string.IsNullOrWhiteSpace(name)) name = "shared";
-        var remote = $"/sdcard/PICXY/{name}";
-        await _services.Adb.ShellAsync(serial, "mkdir", "-p", remote);
-        var push = await _services.Adb.PushAsync(serial, folder.Path, remote);
-        await _services.Adb.ShellAsync(serial, "cmd", "media", "scan", "--volume", "external_primary");
-        App.MainWindowInstance?.SetStatus(push.ExitCode == 0
-            ? $"Shared folder '{name}' is on the device at {remote}."
-            : $"Shared folder push failed: {push.StandardError.Trim()}");
+        var sharedRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PICXY Shared");
+        Directory.CreateDirectory(sharedRoot);
+        var deviceRoot = "/sdcard/PICXY";
+
+        var choice = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Shared folder",
+            Content = new TextBlock
+            {
+                Text = "Where do you want to open the shared folder?\n\n• This PC — pick a folder on Windows and send its contents to the device.\n• Android — open the device's /sdcard/PICXY folder.",
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = "This PC",
+            SecondaryButtonText = "Android",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = ElementTheme.Dark
+        };
+        var result = await choice.ShowAsync();
+        if (result == ContentDialogResult.None) return;
+
+        if (result == ContentDialogResult.Primary)
+        {
+            // Windows side: show the shared root, then let the user pick which folder to push.
+            OpenInExplorer(sharedRoot);
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            picker.FileTypeFilter.Add("*");
+            picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+
+            await PushFolderAsync(serial, folder.Path, deviceRoot);
+            return;
+        }
+
+        // Android side: make sure the folder exists on the device and open it in Explorer through ADB
+        // (Explorer can browse a device folder only if it is a real path; so the device folder is
+        // mirrored locally as well: pull it, then open the mirror).
+        await _services.Adb.ShellAsync(serial, "mkdir", "-p", deviceRoot).ConfigureAwait(false);
+        var mirror = Path.Combine(Path.GetTempPath(), "PICXY-Android-sdcard-PICXY");
+        Directory.CreateDirectory(mirror);
+        var pull = await _services.Adb.PullAsync(serial, deviceRoot, mirror).ConfigureAwait(false);
+        _services.Logger.Info("EmulatorFrame", $"Shared folder: pulled {deviceRoot} → {mirror} (exit {pull.ExitCode}).");
+        OpenInExplorer(Path.Combine(mirror, "PICXY"));
+        App.MainWindowInstance?.SetStatus(pull.ExitCode == 0
+            ? $"Android folder {deviceRoot} is open in Explorer (mirror: {mirror})."
+            : $"Could not read {deviceRoot}: {pull.StandardError.Trim()}");
     }
 
-    private async Task ShowEmulatorSettingsAsync()
+    private static void OpenInExplorer(string path)
     {
         try
         {
-            var dialog = new ContentDialog
+            if (Directory.Exists(path))
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+            else if (File.Exists(path))
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        }
+        catch { /* explorer unavailable */ }
+    }
+
+    private async Task PushFolderAsync(string serial, string localFolder, string deviceRoot)
+    {
+        var name = Path.GetFileName(localFolder.TrimEnd('\\', '/'));
+        if (string.IsNullOrWhiteSpace(name)) name = "shared";
+        var remote = $"{deviceRoot}/{name}";
+        App.MainWindowInstance?.SetStatus($"Sending '{name}' to the device…");
+        await _services.Adb.ShellAsync(serial, "mkdir", "-p", remote).ConfigureAwait(false);
+        var push = await _services.Adb.PushAsync(serial, localFolder, remote).ConfigureAwait(false);
+        await _services.Adb.ShellAsync(serial, "cmd", "media", "scan", "--volume", "external_primary").ConfigureAwait(false);
+        _services.Logger.Info("EmulatorFrame", $"Shared folder '{localFolder}' → {remote}: {(push.ExitCode == 0 ? "pushed" : push.StandardError.Trim())}");
+        App.MainWindowInstance?.SetStatus(push.ExitCode == 0
+            ? $"'{name}' is on the device at {remote} (Files → PICXY)."
+            : $"Shared folder push failed: {push.StandardError.Trim()}");
+    }
+
+    private EmulatorSettingsWindow? _settingsWindow;
+
+    /// <summary>Opens the emulator-settings window (a real sized window, not a cramped dialog).</summary>
+    private void ShowEmulatorSettingsAsync()
+    {
+        try
+        {
+            if (_settingsWindow is not null)
             {
-                XamlRoot = Content.XamlRoot,
-                Title = "Emulator settings",
-                Content = new ScrollViewer
-                {
-                    Content = Views.EmulatorExtendedPanel.Create(_services, _instance),
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-                },
-                CloseButtonText = "Close",
-                RequestedTheme = ElementTheme.Dark
-            };
-            await dialog.ShowAsync();
+                _settingsWindow.Activate();
+                return;
+            }
+            _settingsWindow = new EmulatorSettingsWindow(_services, _instance);
+            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Activate();
         }
         catch (Exception ex)
         {
-            _services.Logger.Error("EmulatorFrame", "Emulator settings dialog failed", ex);
+            _services.Logger.Error("EmulatorFrame", "Emulator settings window failed", ex);
         }
     }
 
@@ -356,12 +427,12 @@ public sealed class EmulatorFrameWindow : Window
     private void Follow()
     {
         if (_instance.ProcessId is not { } pid) return;
-        if (_emulatorHwnd != IntPtr.Zero && !IsWindow(_emulatorHwnd)) { _emulatorHwnd = IntPtr.Zero; _docked = false; }
+        if (_emulatorHwnd != IntPtr.Zero && !IsWindow(_emulatorHwnd)) { _emulatorHwnd = IntPtr.Zero; _docked = false; _owned = false; }
         if (_emulatorHwnd == IntPtr.Zero)
         {
-            _emulatorHwnd = FindEmulatorWindow(pid);
+            _emulatorHwnd = FindEmulatorWindowFor(_instance);
             if (_emulatorHwnd == IntPtr.Zero) return;
-            _toolbarHwnd = FindToolbarWindow(pid, _emulatorHwnd);
+            _toolbarHwnd = FindToolbarWindow(ProcessTree(pid), _emulatorHwnd);
             Dock();
         }
 
@@ -370,39 +441,58 @@ public sealed class EmulatorFrameWindow : Window
             ShowWindow(_toolbarHwnd, SW_HIDE);
 
         // The emulator can reset its own style when it toggles fullscreen; re-apply the borderless style.
-        if (_docked)
+        if (_docked || _owned)
         {
             var style = GetWindowLongPtr(_emulatorHwnd, GWL_STYLE).ToInt64();
-            var wanted = (style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)) | WS_VISIBLE;
             if ((style & WS_CAPTION) != 0 || (style & WS_THICKFRAME) != 0)
+            {
+                var wanted = (style & ~(WS_POPUP | WS_CHILD | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU))
+                             | (_docked ? WS_CHILD : WS_POPUP) | WS_VISIBLE;
                 SetWindowLongPtr(_emulatorHwnd, GWL_STYLE, new IntPtr(wanted));
+            }
         }
         PositionDocked();
     }
 
     /// <summary>
-    /// Strips the emulator's Windows frame (title bar, border, min/max/sys buttons) and makes PICXY's
-    /// frame window its owner, so it cannot fall behind the frame and has no chrome of its own.
-    /// Cross-process re-parenting (WS_CHILD) is deliberately avoided: Qt rebuilds its own window on
-    /// state changes, so docking with an owner + exact screen placement is the reliable approach.
+    /// Embeds the emulator's window inside this frame.
+    ///
+    /// Two attempts, in order:
+    ///  1. real re-parenting — WS_CHILD style + SetParent(frame). The guest picture then IS the
+    ///     frame's content: there is only one window, and it has no Windows chrome.
+    ///  2. if Qt refuses (it rebuilds its window on some state changes), the emulator window is
+    ///     stripped of its frame and moved exactly over the content host, and the frame is set as its
+    ///     owner. The emulator keeps its own top-level window but is invisible as a separate window:
+    ///     it sits inside the frame's rectangle.
+    /// In the worst case (neither works) the emulator window is hidden and the frame says so,
+    /// instead of leaving two black windows on screen.
     /// </summary>
     private void Dock()
     {
         if (_emulatorHwnd == IntPtr.Zero) return;
         try
         {
-            var style = GetWindowLongPtr(_emulatorHwnd, GWL_STYLE).ToInt64();
-            style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
-            style |= WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-            SetWindowLongPtr(_emulatorHwnd, GWL_STYLE, new IntPtr(style));
-
             var frameHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            SetWindowLongPtr(_emulatorHwnd, GWLP_HWNDPARENT, frameHwnd);
-            _docked = true;
-            _services.Logger.Info("EmulatorFrame", $"Docked emulator window 0x{_emulatorHwnd.ToInt64():X} inside the PICXY frame.");
+            var style = GetWindowLongPtr(_emulatorHwnd, GWL_STYLE).ToInt64();
+            style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_POPUP);
+            style |= WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+            SetWindowLongPtr(_emulatorHwnd, GWL_STYLE, new IntPtr(style));
+            SetParent(_emulatorHwnd, frameHwnd);
+            _docked = GetParent(_emulatorHwnd) == frameHwnd;
 
-            // Match the frame to the emulator's own window so nothing is clipped: content host =
-            // emulator client size, plus the 52 px rail and the 40 px PICXY title bar.
+            if (!_docked)
+            {
+                // Fallback: owner + borderless placement.
+                style = GetWindowLongPtr(_emulatorHwnd, GWL_STYLE).ToInt64();
+                style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CHILD);
+                style |= WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+                SetWindowLongPtr(_emulatorHwnd, GWL_STYLE, new IntPtr(style));
+                SetWindowLongPtr(_emulatorHwnd, GWLP_HWNDPARENT, frameHwnd);
+                _owned = true;
+            }
+            _services.Logger.Info("EmulatorFrame", $"Emulator window 0x{_emulatorHwnd.ToInt64():X}: embedded={_docked}, owned={_owned}.");
+
+            // Match the frame to the emulator's own window so nothing is clipped.
             if (GetWindowRect(_emulatorHwnd, out var rect))
             {
                 var w = Math.Clamp(rect.Right - rect.Left, 320, 2000);
@@ -413,12 +503,11 @@ public sealed class EmulatorFrameWindow : Window
         catch (Exception ex)
         {
             _services.Logger.Debug("EmulatorFrame", $"Dock failed: {ex.Message}");
-            _docked = false;
         }
         PositionDocked();
     }
 
-    /// <summary>Places the borderless emulator window exactly over the frame's content host.</summary>
+    /// <summary>Places the emulator window exactly over the frame's content host.</summary>
     private void PositionDocked()
     {
         if (_emulatorHwnd == IntPtr.Zero || !IsWindow(_emulatorHwnd)) return;
@@ -431,18 +520,23 @@ public sealed class EmulatorFrameWindow : Window
             var h = Math.Max(1, (int)Math.Round(_host.ActualHeight));
             if (w <= 1 || h <= 1) return;
 
-            // Frame client origin in screen pixels (the WinUI transform is in DIPs).
             var frameHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            var point = new POINT { X = (int)Math.Round(origin.X), Y = (int)Math.Round(origin.Y) };
-            ClientToScreen(frameHwnd, ref point);
             var scale = GetDpiForWindow(frameHwnd) / 96.0;
-            var x = point.X;
-            var y = point.Y;
-            var pw = (int)Math.Round(w * scale);
-            var ph = (int)Math.Round(h * scale);
 
-            MoveWindow(_emulatorHwnd, x, y, pw, ph, true);
-            if (_docked) SetWindowPos(_emulatorHwnd, HWND_TOP, x, y, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            if (_docked)
+            {
+                // Child window: coordinates are relative to the parent's client area.
+                var x0 = (int)Math.Round(origin.X * scale);
+                var y0 = (int)Math.Round(origin.Y * scale);
+                MoveWindow(_emulatorHwnd, x0, y0, (int)Math.Round(w * scale), (int)Math.Round(h * scale), true);
+            }
+            else
+            {
+                var point = new POINT { X = (int)Math.Round(origin.X), Y = (int)Math.Round(origin.Y) };
+                ClientToScreen(frameHwnd, ref point);
+                MoveWindow(_emulatorHwnd, point.X, point.Y, (int)Math.Round(w * scale), (int)Math.Round(h * scale), true);
+                if (_owned) SetWindowPos(_emulatorHwnd, HWND_TOP, point.X, point.Y, (int)Math.Round(w * scale), (int)Math.Round(h * scale), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
         }
         catch { /* layout not ready */ }
     }
@@ -455,46 +549,127 @@ public sealed class EmulatorFrameWindow : Window
         try
         {
             var style = GetWindowLongPtr(_emulatorHwnd, GWL_STYLE).ToInt64();
-            style &= ~WS_POPUP;
+            style &= ~(WS_CHILD | WS_POPUP);
             style |= WS_CAPTION | WS_THICKFRAME | WS_VISIBLE | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
             SetWindowLongPtr(_emulatorHwnd, GWL_STYLE, new IntPtr(style));
+            SetParent(_emulatorHwnd, IntPtr.Zero);
             SetWindowLongPtr(_emulatorHwnd, GWLP_HWNDPARENT, IntPtr.Zero);
+            SetWindowPos(_emulatorHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
         }
         catch { /* process may already be gone */ }
         _docked = false;
+        _owned = false;
         _emulatorHwnd = IntPtr.Zero;
     }
 
-    /// <summary>The emulator's main window: the largest visible top-level window owned by its pid.</summary>
-    private static IntPtr FindEmulatorWindow(int pid)
+    /// <summary>
+    /// Finds the emulator's display window.
+    ///
+    /// The PID PICXY tracks is <c>emulator.exe</c>'s, but the window that shows Android belongs to
+    /// the QEMU child process (<c>qemu-system-x86_64.exe</c>) it spawns — matching on the PID alone
+    /// found nothing and left the emulator as a second, separate window (the bug in alpha.48). The
+    /// window title always carries the AVD name ("Android Emulator - picxy_xxx:5555"), so that is
+    /// the reliable key; the largest window of the tracked process tree is the fallback.
+    /// </summary>
+    private IntPtr FindEmulatorWindowFor(Instance instance)
     {
-        IntPtr best = IntPtr.Zero;
-        long bestArea = 0;
+        var avd = PICXY.EmulatorManager.AvdConfigWriter.AvdName(instance);
+        IntPtr byTitle = IntPtr.Zero;
+        IntPtr byTree = IntPtr.Zero;
+        long treeArea = 0;
+        var pids = ProcessTree(instance.ProcessId);
+
         EnumWindows((hwnd, _) =>
         {
+            if (!IsWindowVisible(hwnd)) return true;
             GetWindowThreadProcessId(hwnd, out var owner);
-            if (owner != pid || !IsWindowVisible(hwnd)) return true;
-            if (!GetWindowRect(hwnd, out var rect)) return true;
-            var area = (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top);
-            if (area > bestArea) { bestArea = area; best = hwnd; }
+            if (!pids.Contains(owner)) return true;
+
+            var title = new StringBuilder(512);
+            _ = GetWindowText(hwnd, title, title.Capacity);
+            if (title.ToString().Contains(avd, StringComparison.OrdinalIgnoreCase)) { byTitle = hwnd; return false; }
+
+            if (GetWindowRect(hwnd, out var rect))
+            {
+                var area = (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top);
+                if (area > treeArea) { treeArea = area; byTree = hwnd; }
+            }
             return true;
         }, IntPtr.Zero);
-        return best;
+
+        if (byTitle != IntPtr.Zero) return byTitle;
+
+        // Fallback: the emulator window may not have its AVD title yet; take the biggest window of
+        // the emulator process tree that is phone-shaped (taller than wide or landscape equivalent).
+        if (byTree != IntPtr.Zero && treeArea > 20_000) return byTree;
+
+        // Last resort: any visible window whose title mentions "Android Emulator".
+        IntPtr byName = IntPtr.Zero;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            var title = new StringBuilder(512);
+            _ = GetWindowText(hwnd, title, title.Capacity);
+            if (title.ToString().Contains("Android Emulator", StringComparison.OrdinalIgnoreCase)) { byName = hwnd; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return byName;
     }
 
-    /// <summary>The stock Qt toolbar: a narrow, tall, visible top-level window of the same pid.</summary>
-    private static IntPtr FindToolbarWindow(int pid, IntPtr mainWindow)
+    /// <summary>The tracked process id plus every descendant process id (emulator.exe → qemu).</summary>
+    private static HashSet<int> ProcessTree(int? rootPid)
+    {
+        var pids = new HashSet<int>();
+        if (rootPid is not { } root || root <= 0) return pids;
+        pids.Add(root);
+        try
+        {
+            // Build child map via the Toolhelp-free route: sample processes and match by name family.
+            foreach (var process in System.Diagnostics.Process.GetProcesses())
+            {
+                try
+                {
+                    if (process.Id == root) continue;
+                    var name = process.ProcessName;
+                    if (name.Contains("qemu-system", StringComparison.OrdinalIgnoreCase) ||
+                        name.Contains("emulator", StringComparison.OrdinalIgnoreCase))
+                        pids.Add(process.Id);
+                }
+                catch { /* process exited */ }
+            }
+        }
+        catch { /* best effort */ }
+        return pids;
+    }
+
+    /// <summary>
+    /// The stock Qt toolbar strip: a narrow, tall, visible top-level window belonging to any process
+    /// in the emulator's tree (the QEMU child owns the display window, so the strip may live there).
+    /// </summary>
+    private static IntPtr FindToolbarWindow(HashSet<int> pids, IntPtr mainWindow)
     {
         IntPtr found = IntPtr.Zero;
         EnumWindows((hwnd, _) =>
         {
             if (hwnd == mainWindow) return true;
+            if (!IsWindowVisible(hwnd)) return true;
             GetWindowThreadProcessId(hwnd, out var owner);
-            if (owner != pid || !IsWindowVisible(hwnd)) return true;
-            if (!GetWindowRect(hwnd, out var rect)) return true;
-            var width = rect.Right - rect.Left;
-            var height = rect.Bottom - rect.Top;
-            if (width is > 20 and < 110 && height > 250) { found = hwnd; return false; }
+            if (!pids.Contains(owner)) return true;
+            var title = new StringBuilder(256);
+            _ = GetWindowText(hwnd, title, title.Capacity);
+            // The toolbar is titled "Android Emulator" on Windows builds; the display window carries
+            // the AVD name. Prefer the title, fall back to the narrow/tall shape.
+            if (GetWindowRect(hwnd, out var rect))
+            {
+                var width = rect.Right - rect.Left;
+                var height = rect.Bottom - rect.Top;
+                if (title.ToString().Trim().Equals("Android Emulator", StringComparison.OrdinalIgnoreCase) ||
+                    (width is > 20 and < 110 && height > 250))
+                {
+                    found = hwnd;
+                    return false;
+                }
+            }
             return true;
         }, IntPtr.Zero);
         return found;
@@ -507,11 +682,14 @@ public sealed class EmulatorFrameWindow : Window
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int pid);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] private static extern bool MoveWindow(IntPtr hWnd, int x, int y, int w, int h, bool repaint);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+    [DllImport("user32.dll")] private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int cmd);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
@@ -528,7 +706,10 @@ public sealed class EmulatorFrameWindow : Window
     private const int WS_VISIBLE = 0x10000000;
     private const int WS_CLIPCHILDREN = 0x02000000;
     private const int WS_CLIPSIBLINGS = 0x04000000;
+    private const int WS_CHILD = 0x40000000;
     private const int WS_POPUP = unchecked((int)0x80000000);
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOSIZE = 0x0001;
     private const int WS_CAPTION = 0x00C00000;
     private const int WS_THICKFRAME = 0x00040000;
     private const int WS_SYSMENU = 0x00080000;

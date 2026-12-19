@@ -439,12 +439,16 @@ public sealed class InstanceService
                 {
                     try
                     {
+                        var identity = AndroidCatalog.DeviceIdentityPresets.FirstOrDefault(p =>
+                            string.Equals(p.Id, instance.DeviceIdentityId, StringComparison.OrdinalIgnoreCase));
                         var tuner = new GuestTuner(_services.Adb, (level, message) =>
                         {
                             if (level == "Info") _services.Logger.Info("GuestTuner", message);
                             else _services.Logger.Debug("GuestTuner", message);
                         });
+                        tuner.PendingIdentityName = string.IsNullOrEmpty(identity.Id) ? null : identity.Model;
                         await tuner.ApplyAsync(serial).ConfigureAwait(false);
+                        await tuner.ApplyIdentityAsync(serial).ConfigureAwait(false);
                         if (_services.Settings.RemoveBloatwareOnBoot)
                             await tuner.RemoveBloatwareAsync(serial).ConfigureAwait(false);
                         if (_services.Settings.EnrollFingerprintOnBoot)

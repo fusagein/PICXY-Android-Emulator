@@ -260,6 +260,66 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4o. Black frame, two windows, clipped settings, dead shared folder (alpha.49)
+
+After alpha.48 the frame window appeared but the emulator was black, two emulator windows were on
+screen at once, the settings dialog clipped its rows, and *Shared folder* did nothing.
+
+### 1. Why the emulator was black — `-prop ro.product.*`
+
+alpha.47 passed `-prop ro.product.model=…` (three times) to set a Xiaomi/Samsung identity. Emulator
+37.4.4's own error string says it plainly:
+
+> `unexpected '-prop' value ('%s'), only 'qemu.*' properties are supported`
+
+The launcher rejects the argument and exits before QEMU starts, so the device never boots — the
+window is black. Found by `strings` on `qemu-system-x86_64.exe`, which is also where
+`-feature KeycodeForwarding` was checked (it exists, but was not needed: the missing keyboard path
+was the guest-side `show_ime_with_hard_keyboard`).
+
+**Fix:** the `-prop` block and the `-feature KeycodeForwarding` flag are gone from
+`EmulatorProcessManager`. The device identity is applied *inside* the guest instead —
+`GuestTuner.ApplyIdentityAsync` sets `settings put global device_name` and `secure bluetooth_name`
+to the chosen model (Pixel 8 / Xiaomi 14 `23127PN0CC` / Galaxy S24 `SM-S921B`), which is what
+Android's About device → Device name, Bluetooth and casting read. `Build.MODEL` itself cannot be
+changed by a flag on this emulator; that needs a modified system image — stated, not faked.
+
+### 2. Why there were two windows
+
+`EmulatorFrameWindow` looked for the display window among the windows owned by **`emulator.exe`'s
+PID**. On Windows the window that shows Android belongs to the **QEMU child process**, so nothing
+was found, the frame stayed empty and the emulator opened its own window next to it.
+
+**Fix:** the display window is now found by the thing that is always in its title —
+"Android Emulator - <avd-name>:5555" — across the whole emulator process tree (`emulator.exe` +
+every `qemu-system-*`/`emulator*` process), with the largest tree window as fallback and a
+title-based last resort. It is then embedded with `WS_CHILD` + `SetParent(frame)`; if Qt refuses,
+it falls back to owner + exact placement; the stock Qt toolbar strip (titled "Android Emulator",
+narrow/tall) is hidden either way. `Detach()` restores the original style on close so a frame can
+never strand the emulator.
+
+### 3. Frame title
+
+The frame window title is now just the device name the user typed (no "PICXY ·" prefix).
+
+### 4. Emulator settings: a real window, full-height layout
+
+The settings panel was a 520 px `ContentDialog` and its rows were a three-column grid
+(150 px label + input + button) — that clipped the buttons and made the panel look broken. Now:
+* `EmulatorSettingsWindow` — a real 760×900 resizable window with a PICXY header, a scrollable body
+  and a Close footer;
+* `EmulatorExtendedPanel.Row` is two-line (title + hint above, 220 px input + button below) so no
+  control is ever cut; every section (Displays, Battery, Location, Fingerprint, Virtual sensors,
+  Snapshots, Phone, Bug report & help) is visible by scrolling.
+
+### 5. Shared folder: asks where first, then opens Explorer
+
+*Shared folder* now asks a question instead of assuming:
+* **This PC** → opens Explorer on `Documents\PICXY Shared`, then a folder picker; the picked folder
+  is pushed to `/sdcard/PICXY/<name>` and a media scan is triggered so Files/Gallery see it.
+* **Android** → creates `/sdcard/PICXY`, pulls it to a local mirror and opens that mirror in Explorer,
+  so the files that are on the device show up in a normal Explorer window.
+
 ## 4n. The emulator gets its own PICXY frame; manager app trimmed to its job (alpha.48)
 
 Feedback after alpha.47, with two screenshots: the rail was not visible next to the emulator (it

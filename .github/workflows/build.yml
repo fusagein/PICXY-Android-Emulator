@@ -297,29 +297,25 @@ jobs:
             Native Windows Android emulator (WinUI 3 + .NET 10 + C++20 + Rust + Android Emulator/QEMU + WHPX / AEHD).
             One Android release: **Android 14 (API 34, Google APIs, x86_64)**, bundled offline.
 
-            ### 1. The emulator now has its own PICXY frame
-            Starting a device opens a PICXY window around the emulator:
-            - **PICXY title bar** (brand mark · device name · minimise · maximise · full screen ·
-              close device) instead of the Windows caption bar;
-            - **PICXY rail** on the right edge of the frame, travelling with the emulator: power,
-              volume ±, screenshot, rotate, **Install APK**, **Shared folder**, back / home / recents,
-              **Emulator settings**;
-            - the emulator's Windows border/title bar is removed and its content sits inside the frame;
-            - the emulator's unstyled Qt toolbar strip is hidden — the rail replaces it.
-
-            ### 2. Manager app: only the tabs that belong to it
-            Sidebar is now **My Devices · App Manager · Game Controls · Settings · Diagnostics**.
-            Dashboard, Create Device, Performance and Multi-Instance were removed as tabs (Create
-            Device is still the form behind My Devices → *Create device*).
-
-            ### 3. Fixes
-            - **Game Controls device list** was empty: the ComboBox now gets a proper item label and
-              refreshes when instances load/change.
-            - **FPS above 60** now works: the guest display refresh is passed with `-vsync-rate` and
-              60 / 90 / 120 / 144 / 165 / 240 Hz are accepted.
-            - Everything from alpha.47 stays: de-bloat (Maps, YouTube Music, Digital Wellbeing,
-              Emergency, Google TV), fingerprint enrolment, device identity (Pixel 8 / Xiaomi 14 /
-              Galaxy S24), keyboard forwarding, brand icon.
+            ### Fixes in this build
+            - **The emulator boots again (black window fixed).** alpha.47/48 passed `-prop ro.product.*`
+              to fake a Xiaomi/Samsung identity; emulator 37.4.4 rejects any `-prop` whose name does not
+              start with `qemu.`, so the launcher exited before Android started. The flag is removed.
+              Device identity is applied inside Android instead (Settings → About device → Device name,
+              Bluetooth); a true `Build.MODEL` change needs a modified system image.
+            - **No more two windows.** The frame now finds the window that really shows Android — it
+              belongs to the QEMU child process, not to `emulator.exe` — by its "Android Emulator -
+              <avd>:5555" title across the process tree, then embeds it in the PICXY frame and hides the
+              stock Qt toolbar strip.
+            - **Frame title** is exactly the device name the user typed.
+            - **Emulator settings** is a real 760×900 window with a scrollable, full-height layout; the
+              rows are two-line so no button is clipped, and every section is reachable.
+            - **Shared folder** asks first: *This PC* opens Explorer on the shared root and pushes the
+              folder you pick to `/sdcard/PICXY/<name>`; *Android* opens the device's `/sdcard/PICXY`
+              (pulled to a local mirror) in Explorer.
+            - Everything from alpha.47/48 stays: de-bloat (Maps, YouTube Music, Digital Wellbeing,
+              Emergency, Google TV), fingerprint enrolment, keyboard forwarding, brand icon, trimmed
+              sidebar, Game Controls device list, `-vsync-rate` up to 240 Hz.
 
             ### Updating an existing install (94 MB instead of 1.6 GB)
             `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application, the
