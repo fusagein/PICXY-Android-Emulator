@@ -298,22 +298,22 @@ jobs:
             One Android release: **Android 14 (API 34, Google APIs, x86_64)**, bundled offline.
 
             ### Fixes in this build
-            - **Only one window opens now — and it is the PICXY frame.** The root cause was timing: the
-              frame was created after the renderer-liveness wait, so for the first seconds it had no
-              process id and could not claim the emulator's own window, which sat beside it on screen.
-              The instance service now announces the emulator process the moment it exists
-              (`EmulatorLaunched`) and the frame is created from that event.
-            - **Window lookup no longer depends on the process tree.** It matches the window whose title
-              carries the AVD name across *all* processes first, then the largest window in the emulator
-              process tree, then any "Android Emulator" window.
-            - **The raw window cannot re-appear.** The emulator window is re-hidden on every tick until
-              Android finishes booting (`sys.boot_completed`), so Qt cannot show it beside the loader.
-            - **The device follows the frame.** Moving, resizing, maximising or restoring the frame now
-              repositions the emulator window with it (previously it could be left behind).
-            - Everything from alpha.50 stays: no `WS_CHILD` re-parenting (the cause of the black
-              picture), PICXY loading screen with a pulsing brand mark, eased 0→100 bar and animated
-              dot ellipsis, borderless device surface inside the frame, telemetry polling only for
-              Running devices, frame title = device name only.
+            - **The second window is gone for good.** Two lines in the frame itself were re-showing the
+              emulator window: `Dock()` set the `WS_VISIBLE` style bit (Windows re-applies it on the next
+              `SetWindowPos`), and `PositionDocked()` passed `SWP_SHOWWINDOW` while being called from
+              every resize / move / activation during boot. Both are removed — visibility is now
+              controlled only by the boot state: hidden during boot, shown once at 100 %.
+            - **The emulator is started hidden.** The launcher passes `ProcessWindowStyle.Hidden`
+              (`STARTUPINFO.wShowWindow = SW_HIDE`) so the raw Qt window starts out hidden.
+            - **Every emulator window is caught**, including invisible ones and child windows, and
+              emulator processes are matched by executable path as well as by name — a renderer restart
+              or a respawned `qemu-system-*` child can no longer slip past.
+            - **Diagnostics**: the frame writes `logs/frame-diagnostics.log` (process ids, every window
+              with title/size/visibility, the choice, hide and reveal) so any remaining edge case names
+              the exact window.
+            - Everything from alpha.50/51 stays: PICXY loading screen with pulsing brand mark, eased
+              0→100 bar and animated dot ellipsis, borderless device surface inside the frame, and the
+              frame/device moving together.
 
             ### Updating an existing install (94 MB instead of 1.6 GB)
             `PICXY-Android-Emulator-update-win-x64-v0.1.0.zip` contains only the application, the

@@ -259,6 +259,11 @@ public sealed class EmulatorProcessManager : IDisposable
             WorkingDirectory = Path.GetDirectoryName(emulatorExe) ?? _sdkRoot,
             UseShellExecute = false,
             CreateNoWindow = true,
+            // STARTUPINFO.wShowWindow = SW_HIDE. The emulator's Qt windows are created hidden from
+            // the very first Show call, so the raw "Android Emulator - <avd>" window (and its Qt
+            // toolbar strip) is never on screen even for the milliseconds before PICXY finds it and
+            // takes it over. PICXY shows it again, borderless and owned, once Android is up.
+            WindowStyle = ProcessWindowStyle.Hidden,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = false

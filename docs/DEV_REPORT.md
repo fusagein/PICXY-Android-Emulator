@@ -260,6 +260,49 @@ by Google and change often. Same as Android Studio: thin launcher, engine fetche
 If a truly offline package is wanted, that is a second, much larger deliverable (app + emulator +
 system image ≈ 2.2 GB) — planned, not shipped.
 
+## 4r. The second window came back — WS_VISIBLE and SWP_SHOWWINDOW (alpha.52)
+
+alpha.51 found the window, hid it, and then kept showing it again. The screenshot proves the frame
+loader and the raw window exist at the same time, so hiding was being undone from inside the frame
+itself. Two culprits, both in the frame's own code:
+
+### 1. `Dock()` set the `WS_VISIBLE` style bit
+```
+style |= WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;   // ← this made it visible again
+```
+Windows re-applies a `WS_VISIBLE` style bit on the next `SetWindowPos`, so every style refresh
+brought the emulator window back no matter how often it had been hidden (a `ShowWindow(SW_HIDE)`
+one tick earlier does not survive it, and the sub-second flash is directly what the screenshot
+shows). `WS_VISIBLE` is now only set when `_booted` is true.
+
+### 2. `PositionDocked()` passed `SWP_SHOWWINDOW` — on every layout / resize / activation
+`PositionDocked` is called from `_host.SizeChanged`, `_host.Loaded`, `AppWindow.Changed` and
+`Activated`, i.e. constantly while the frame is starting — and it ended with
+`SetWindowPos(…, SWP_SHOWWINDOW)`. So the window that the timer had just hidden was immediately
+shown again by the frame's own positioning code. `PositionDocked` no longer shows anything: it only
+places the window, and visibility is controlled in exactly one place — hidden until Android is up,
+then `ShowWindow(SW_SHOW)` in `Reveal()`.
+
+### 3. Belt and braces
+* hidden windows are now hidden with **both** `ShowWindow(SW_HIDE)` and
+  `SetWindowPos(…, SWP_HIDEWINDOW)`, and `SWP_HIDEWINDOW` is also passed by the style re-assert path
+  while booting;
+* the emulator process is started with `ProcessWindowStyle.Hidden`
+  (`STARTUPINFO.wShowWindow = SW_HIDE`) so its Qt window starts out hidden;
+* emulator processes are identified by the **path of the owning process** (under the PICXY emulator
+  directory) as well as by name, so a renderer restart or a respawned QEMU child never escapes the
+  scan; the frame skips its own HWND explicitly;
+* the scan includes `EnumChildWindows` and **invisible** windows, tagged with the title
+  (`Android Emulator - picxy_<id>:5554`) — the AVD id in the title is not reliable on its own
+  (the user's screenshot shows `:5554` for an AVD whose ADB port is 5555), hence the picker order:
+  title contains AVD id → title "Android Emulator …:port" → largest non-toolbar window.
+
+### Diagnostics
+Because this failure is only observable on a real desktop, the frame now writes
+`logs/frame-diagnostics.log`: every scan (pids + each window with title, size, visibility), the
+chosen window, the hide, the reveal and its result. If anything still slips through, that file
+names the exact window.
+
 ## 4q. Two emulators still opening — the race, and claiming the window at birth (alpha.51)
 
 Screenshot after alpha.50: the PICXY frame on the left (loader at "Starting the emulator engine…")
